@@ -1,0 +1,16 @@
+{
+  "bar.noData": "Vitals --",
+  "bar.spike": "SPIDS",
+  "bar.tooltip": "Vitals: %1\nKlik for oversigt · Højreklik for at åbne Vitals",
+  "popup.cpu": "CPU",
+  "popup.gpu": "GPU",
+  "popup.ram": "RAM",
+  "popup.power": "Strøm",
+  "popup.temp": "Maks. temp",
+  "popup.daemon": "Sort boks",
+  "popup.daemonActive": "vitalsd (30m)",
+  "popup.daemonInactive": "Fra (intern optager)",
+  "popup.openApp": "Åbn Vitals",
+  "popup.restricted": "Begrænset",
+  "popup.unavailable": "Utilgængelig"
+}

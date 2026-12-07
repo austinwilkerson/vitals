@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "austinwilkerson.vitals",
+  "name": "Vitals",
+  "version": "0.1.0",
+  "author": "Austin Wilkerson",
+  "description": "Live system bottleneck, temperature, and watts monitor for Vitals",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Vitals",
+    "description": "Shows live bottleneck, peak temperature, and CPU/battery watts",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

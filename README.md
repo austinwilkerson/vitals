@@ -1,5 +1,7 @@
 # Vitals
 
+![Vitals overview](docs/screenshot.png)
+
 A clean-room, MIT-licensed, Linux-native system monitor and always-on performance black box built with C++17, Qt 6 Quick, and CMake for Omarchy.
 
 ## Features
@@ -51,6 +53,15 @@ vitals export trace.vitals.json   # Export trace atomically to .vitals.json
 ./bin/build
 ./bin/test -V
 cmake --install build --prefix ~/.local
+```
+
+## Companion Omarchy Bar Widget
+
+An optional Omarchy shell bar widget lives in `plugin/austinwilkerson.vitals/` and shows live bottleneck status, peak temperature, and CPU/battery watts on the bar:
+
+```bash
+cp -r plugin/austinwilkerson.vitals ~/.config/omarchy/plugins/
+omarchy bar put austinwilkerson.vitals --section right
 ```
 
 ## License

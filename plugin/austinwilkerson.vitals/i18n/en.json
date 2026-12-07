@@ -1,0 +1,16 @@
+{
+  "bar.noData": "Vitals --",
+  "bar.spike": "SPIKE",
+  "bar.tooltip": "Vitals: %1\nClick for summary · Right-click to open Vitals",
+  "popup.cpu": "CPU",
+  "popup.gpu": "GPU",
+  "popup.ram": "RAM",
+  "popup.power": "Power",
+  "popup.temp": "Peak Temp",
+  "popup.daemon": "Black Box",
+  "popup.daemonActive": "vitalsd (30m)",
+  "popup.daemonInactive": "Off (in-app fallback)",
+  "popup.openApp": "Open Vitals",
+  "popup.restricted": "Restricted",
+  "popup.unavailable": "Unavailable"
+}

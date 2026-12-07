@@ -2,7 +2,6 @@
 
 **Vitals** (`vitals`) is a clean-room, **MIT-licensed**, Linux-native system monitor and always-on performance recorder built the Omarchy way: **C++ + Qt 6 Quick (QML) + CMake**, single binary, zero browser shell, keyboard-first, and ready for `omarchy-pkgs`.
 
-- **Repository / Project Path:** `/home/aw/Work/vitals` (already scaffolded with `omarchy-make-app/scaffold`, MIT `LICENSE`, passing starter `bin/test`).
 - **Clean-Room & Originality Mandate:** Zero copying of TMOG's name, trade dress, 12-tab structure, `.tmogtrace` format, or phosphor-only theme identity. Inspired by sound instrumentation principles (honest sensor states, sample gaps, PID-reuse safety, time-scrub replay) while adopting an original 5-workspace architecture, original retro gaming console & 80s themes, and Linux-first depth that goes beyond existing tools.
 
 ---
@@ -36,7 +35,7 @@
 
 ## MVP Build Sequence
 
-1. Read `/home/aw/.gemini/config/skills/omarchy-make-app/SKILL.md` and `patterns.md` (and `omarchy-make-plugin/SKILL.md` for the companion bar widget).
+1. Follow Omarchy desktop app and shell plugin conventions (`C++17`, `Qt 6 Quick`, `CMake`, live theme & i18n, offscreen tests).
 2. Implement `src/telemetry.{h,cpp}` (honest Linux collectors + `Measured`/`Unavailable`/`Restricted` + P/E core + GPU + zRAM + PSI + hwmon + RAPL/battery + self-overhead).
 3. Implement `src/blackbox.{h,cpp}` (1,800-tick ring buffer, gap markers, automatic spike tagging & plain-English bottleneck verdict, `.vitals.json` export/import, and `vitals --daemon` Unix socket server/client).
 4. Implement `src/workloads.{h,cpp}` (`/proc` processes, cgroup apps, `systemd` D-Bus services, socket/port mapping, and `pidfd` + `(pid, starttime)` safe signal delivery).
@@ -44,7 +43,7 @@
 6. Build `src/Main.qml` + `src/MeterGraph.qml` (custom painted/canvas smooth & segmented LED meters with real gap rendering & spike markers, 3 MVP workspaces + Settings drawer, full keyboard shortcuts `1`-`3`, `Space`, `Left`/`Right`, `M`, `T`, `/`, `?`, `Q`, and complete `src/i18n/en.json` + `da.json` catalogs).
 7. Implement headless CLI (`src/cli.{h,cpp}`: `--daemon`, `snapshot --json`, `spikes --since <dur> --json`, `export <path>`, `--help`, `--version`) in `src/main.cpp` before `QGuiApplication`.
 8. Write comprehensive tests in `tests/vitals_tests.cpp` (unit tests, catalog tests, offscreen real `Main.qml` test, CLI test), pass `qmllint` & `bin/test`, and visually inspect with `omarchy agent look app` across Omarchy dark, `catppuccin-latte` light, retro console/80s themes, Segmented LED mode, `da`, and `ar` (RTL).
-9. Design custom `share/vitals.svg`, install via `cmake --install build --prefix ~/.local`, build & validate the companion Omarchy bar widget plugin (`~/.config/omarchy/plugins/austinwilkerson.vitals/`), and commit cleanly in `/home/aw/Work/vitals`.
+9. Design custom `share/vitals.svg`, install via `cmake --install build --prefix ~/.local`, build & validate the companion Omarchy bar widget plugin (`plugin/austinwilkerson.vitals/`), and commit cleanly.
 
 ---
 
