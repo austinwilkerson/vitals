@@ -16,6 +16,6 @@
     "description": "Shows live bottleneck, peak temperature, and CPU/battery watts",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "left"
   }
 }

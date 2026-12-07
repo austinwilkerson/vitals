@@ -61,7 +61,7 @@ An optional Omarchy shell bar widget lives in `plugin/austinwilkerson.vitals/` a
 
 ```bash
 cp -r plugin/austinwilkerson.vitals ~/.config/omarchy/plugins/
-omarchy bar put austinwilkerson.vitals --section right
+omarchy bar put austinwilkerson.vitals --section left
 ```
 
 ## License
