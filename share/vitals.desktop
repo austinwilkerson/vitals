@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vitals
+Name[da]=Vitals
+Comment=Linux system monitor and always-on performance black box
+Comment[da]=Linux-systemovervåger og vedvarende ydeevne-sort boks
+Exec=vitals %f
+Icon=vitals
+Terminal=false
+Categories=System;Monitor;Utility;
+StartupWMClass=vitals
