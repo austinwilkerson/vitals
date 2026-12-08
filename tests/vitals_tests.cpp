@@ -713,6 +713,29 @@ private slots:
         const QString restoredText = QString::fromUtf8(f2.readAll());
         QVERIFY(!restoredText.contains("SUPER + SHIFT + T"));
         QVERIFY(restoredText.contains("existing user binding"));
+
+        // Sensor access helper script must write complete udev (%S%p) and tmpfiles rules without printf truncation
+        const QString fakePkexec = dir.filePath("pkexec");
+        QVERIFY(write(fakePkexec, "#!/bin/bash\nexec \"$@\"\n"));
+        QFile::setPermissions(fakePkexec, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        SettingsPaths spPaths = paths;
+        spPaths.pkexecBin = fakePkexec;
+        spPaths.udevRuleFile = dir.filePath("etc/udev/rules.d/60-vitals-sensors.rules");
+        spPaths.tmpfilesRuleFile = dir.filePath("etc/tmpfiles.d/vitals-sensors.conf");
+        spPaths.raplEnergyFile = dir.filePath("missing-rapl");
+        spPaths.dmiTableFile = dir.filePath("missing-dmi");
+        Settings sensorSettings(spPaths);
+        sensorSettings.enableSensorAccess();
+        QTRY_VERIFY(!sensorSettings.sensorAccessBusy());
+        QVERIFY(sensorSettings.sensorAccessEnabled());
+        QFile udevF(spPaths.udevRuleFile);
+        QVERIFY(udevF.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(udevF.readAll()).contains("%S%p/energy_uj"));
+        QVERIFY(QFileInfo::exists(spPaths.tmpfilesRuleFile));
+        sensorSettings.revokeSensorAccess();
+        QTRY_VERIFY(!sensorSettings.sensorAccessBusy());
+        QVERIFY(!QFileInfo::exists(spPaths.udevRuleFile));
+        QVERIFY(!QFileInfo::exists(spPaths.tmpfilesRuleFile));
     }
 
     void cliHeadlessCommandsWorkWithoutDisplay() {

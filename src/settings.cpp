@@ -258,8 +258,12 @@ void Settings::refreshSensorPermissions() {
     };
     m_raplReadable = checkReadable(m_paths.raplEnergyFile);
     m_dmiReadable = checkReadable(m_paths.dmiTableFile);
-    const bool rulesInstalled = QFileInfo::exists(m_paths.udevRuleFile) || QFileInfo::exists(m_paths.tmpfilesRuleFile);
-    m_sensorAccessEnabled = rulesInstalled || (m_raplReadable && m_dmiReadable);
+    const bool raplExists = QFileInfo::exists(m_paths.raplEnergyFile);
+    const bool dmiExists = QFileInfo::exists(m_paths.dmiTableFile);
+    const bool rulesInstalled = QFileInfo::exists(m_paths.udevRuleFile) && QFileInfo::exists(m_paths.tmpfilesRuleFile);
+    const bool targetsReadable = (!raplExists || m_raplReadable) && (!dmiExists || m_dmiReadable)
+                                 && (raplExists || dmiExists);
+    m_sensorAccessEnabled = rulesInstalled && (targetsReadable || (!raplExists && !dmiExists));
     if (m_sensorAccessMessage.isEmpty()) {
         if (m_raplReadable && m_dmiReadable)
             m_sensorAccessMessage = tr("RAPL CPU watts and SMBIOS RAM specs are readable");
@@ -294,9 +298,9 @@ void Settings::enableSensorAccess() {
 
     const QString script = QString(
         "set -e\n"
-        "mkdir -p $(dirname %1) $(dirname %2)\n"
-        "printf %3 > %1\n"
-        "printf %4 > %2\n"
+        "mkdir -p \"$(dirname %1)\" \"$(dirname %2)\"\n"
+        "printf '%s' %3 > %1\n"
+        "printf '%s' %4 > %2\n"
         "chmod 0644 %1 %2\n"
         "systemd-tmpfiles --create %2 >/dev/null 2>&1 || true\n"
         "for p in /sys/class/powercap/intel-rapl:*/energy_uj /sys/class/powercap/intel-rapl:*/*/energy_uj /sys/firmware/dmi/tables/DMI /sys/firmware/dmi/tables/smbios_entry_point; do\n"
