@@ -36,6 +36,15 @@ struct SpikeEvent {
     QVariantMap toMap() const;
 };
 
+struct CrashMarker {
+    qint64 timestampMs = 0;
+    qint64 pid = 0;
+    QString comm;
+    QString fileName;
+
+    QVariantMap toMap() const;
+};
+
 // Rolling 1,800-tick (30 min @ 1 Hz) telemetry recorder with honest gap markers,
 // automatic spike tagging, bottleneck verdict analysis, and .vitals.json I/O.
 class BlackBoxBuffer {
@@ -43,6 +52,7 @@ public:
     explicit BlackBoxBuffer(int capacity = 1800);
 
     int capacity() const { return m_capacity; }
+    void setCapacity(int capacity);
     int count() const { return m_samples.size(); }
     bool isEmpty() const { return m_samples.isEmpty(); }
 
@@ -59,6 +69,10 @@ public:
     static QString localizedVerdictText(const BottleneckVerdict &verdict, const TelemetrySample &sample);
 
     QList<SpikeEvent> spikesSince(qint64 windowSec, qint64 referenceNowMs = 0) const;
+    static QList<CrashMarker> scanRecentCoredumps(const QString &coredumpDir = "/var/lib/systemd/coredump",
+                                                  qint64 sinceMs = 0);
+    static QVariantMap diffTraces(const QList<TelemetrySample> &baseline,
+                                  const QList<TelemetrySample> &comparison);
 
     static QVariantMap hostMetadata(const TelemetrySample *sample = nullptr);
     static bool exportTrace(const QString &filePath, const QList<TelemetrySample> &samples,

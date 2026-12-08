@@ -96,6 +96,10 @@ void Settings::loadPreferences() {
     }
     if (obj.contains("selfMonitorEnabled"))
         m_selfMonitorEnabled = obj.value("selfMonitorEnabled").toBool(true);
+    if (obj.contains("retentionMinutes")) {
+        const int m = obj.value("retentionMinutes").toInt(30);
+        m_retentionMinutes = (m == 60 || m == 120) ? m : 30;
+    }
 }
 
 void Settings::savePreferences() {
@@ -103,6 +107,7 @@ void Settings::savePreferences() {
     obj.insert("themeId", m_themeId);
     obj.insert("meterStyle", m_meterStyle);
     obj.insert("selfMonitorEnabled", m_selfMonitorEnabled);
+    obj.insert("retentionMinutes", m_retentionMinutes);
     writeAtomicFile(m_paths.configFile, QJsonDocument(obj).toJson(QJsonDocument::Indented));
 }
 
@@ -127,6 +132,15 @@ void Settings::setSelfMonitorEnabled(bool enabled) {
     if (m_selfMonitorEnabled == enabled)
         return;
     m_selfMonitorEnabled = enabled;
+    savePreferences();
+    emit preferencesChanged();
+}
+
+void Settings::setRetentionMinutes(int minutes) {
+    const int norm = (minutes == 60 || minutes == 120) ? minutes : 30;
+    if (m_retentionMinutes == norm)
+        return;
+    m_retentionMinutes = norm;
     savePreferences();
     emit preferencesChanged();
 }

@@ -21,6 +21,8 @@
 #include "blackbox.h"
 #include "cli.h"
 #include "filepicker.h"
+#include "footprint.h"
+#include "probe.h"
 #include "settings.h"
 #include "telemetry.h"
 #include "theme.h"
@@ -495,6 +497,18 @@ private slots:
         QVERIFY(spec.contains("DDR5"));
         QVERIFY(spec.contains("2x 32 GiB"));
         QVERIFY(spec.contains("6400 MT/s"));
+
+        // DRM fdinfo parser test
+        QString drv, cid;
+        double vMb = 0.0, gMb = 0.0;
+        quint64 eng = 0;
+        const QString fdinfo = "drm-driver:\tamdgpu\ndrm-client-id:\t9\ndrm-memory-vram:\t512 MiB\ndrm-memory-gtt:\t2048 KiB\ndrm-engine-gfx:\t45000000 ns\n";
+        QVERIFY(TelemetryCollector::parseDrmFdInfo(fdinfo, &drv, &cid, &vMb, &gMb, &eng));
+        QCOMPARE(drv, QString("amdgpu"));
+        QCOMPARE(cid, QString("9"));
+        QCOMPARE(vMb, 512.0);
+        QCOMPARE(gMb, 2.0);
+        QCOMPARE(eng, quint64(45000000));
     }
 
     void blackBoxRingBufferGapsSpikesAndExportImport() {
@@ -542,6 +556,45 @@ private slots:
         QCOMPARE(loaded.size(), 3);
         QVERIFY(loaded[2].gapBefore);
         QCOMPARE(loaded[1].topProcesses.first().name, QString("clang++"));
+
+        // Trace diffing & coredump filename parsing
+        const QVariantMap diff = BlackBoxBuffer::diffTraces({base}, {spike});
+        QVERIFY(diff.value("valid").toBool());
+        QVERIFY(diff.value("deltaCpuAvg").toDouble() > 50.0);
+
+        QTemporaryDir dumpDir;
+        QVERIFY(write(dumpDir.filePath("core.app.worker.1000.0cd2fab5.7777.1765140005000000.zst"), "x"));
+        const auto crashes = BlackBoxBuffer::scanRecentCoredumps(dumpDir.path(), 0);
+        QCOMPARE(crashes.size(), 1);
+        QCOMPARE(crashes.first().comm, QString("app.worker"));
+        QCOMPARE(crashes.first().pid, qint64(7777));
+    }
+
+    void footprintAndProbeWorkCleanly() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("sub/big.bin"), QByteArray(1024 * 256, 'A')));
+        QVERIFY(write(dir.filePath("small.txt"), "hello"));
+        const TreemapResult tm = FootprintCollector::scanDirectory(dir.path());
+        QVERIFY(tm.totalBytes >= 1024 * 256);
+        QVERIFY(!tm.children.isEmpty());
+        QCOMPARE(tm.children.first().name, QString("sub"));
+
+        // Pacman local DB parser
+        QTemporaryDir pkgDir;
+        QVERIFY(write(pkgDir.filePath("mesa-25.0/desc"),
+                      "%NAME%\nmesa\n\n%VERSION%\n25.0-1\n\n%DESC%\nOpenGL library\n\n%SIZE%\n52428800\n"));
+        const auto pkgs = FootprintCollector::collectPackages(pkgDir.path());
+        QCOMPARE(pkgs.size(), 1);
+        QCOMPARE(pkgs.first().name, QString("mesa"));
+        QCOMPARE(pkgs.first().sizeMb, 50.0);
+
+        // Sanity probes
+        const ProbeResult cpuP = ProbeRunner::runCpuProbe(250);
+        QVERIFY(cpuP.scoreValue > 0.0);
+        const ProbeResult memP = ProbeRunner::runMemoryProbe(250);
+        QVERIFY(memP.scoreValue > 0.0);
+        const ProbeResult diskP = ProbeRunner::runDiskProbe(dir.path());
+        QVERIFY(diskP.scoreValue > 0.0);
     }
 
     void daemonSocketServesHistorySnapshotAndSpikes() {
@@ -679,7 +732,7 @@ private slots:
         proc.start(exe, {"--version"});
         QVERIFY(proc.waitForFinished(3000));
         QCOMPARE(proc.exitCode(), 0);
-        QVERIFY(proc.readAllStandardOutput().contains("vitals 0.1.0"));
+        QVERIFY(proc.readAllStandardOutput().contains("vitals 0.2.0"));
 
         proc.start(exe, {"snapshot", "--json", "--socket", dir.filePath("missing.sock")});
         QVERIFY(proc.waitForFinished(5000));
@@ -703,6 +756,13 @@ private slots:
         QCOMPARE(proc.exitCode(), 0);
         const QJsonObject sp = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
         QVERIFY(sp.value("daemonActive").toBool());
+
+        // Test vitals skill install
+        const QString skillOutDir = dir.filePath("agent-skill");
+        proc.start(exe, {"skill", "install", "--dir", skillOutDir, "--json"});
+        QVERIFY(proc.waitForFinished(3000));
+        QCOMPARE(proc.exitCode(), 0);
+        QVERIFY(QFileInfo::exists(skillOutDir + "/SKILL.md"));
     }
 
     void windowLoadsSwitchesWorkspacesThemesAndMeters() {
@@ -762,12 +822,21 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // Workspace navigation via keys 1, 2, 3
+        // Workspace navigation via keys 1..5
         auto *stack = item(window->contentItem(), "workspaceStack");
         QVERIFY(stack);
         QCOMPARE(stack->property("currentIndex").toInt(), 0);
+        backend.setFocusedCard("cpu");
+        QCOMPARE(backend.focusedCard(), QString("cpu"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(backend.focusedCard(), QString());
+
         QTest::keyClick(window, Qt::Key_2);
         QCOMPARE(stack->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_4);
+        QCOMPARE(stack->property("currentIndex").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_5);
+        QCOMPARE(stack->property("currentIndex").toInt(), 4);
         QTest::keyClick(window, Qt::Key_3);
         QCOMPARE(stack->property("currentIndex").toInt(), 2);
 

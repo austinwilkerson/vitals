@@ -92,7 +92,6 @@ bool isVirtualBlockDevice(const QString &name) {
 bool isPartitionName(const QString &sysRoot, const QString &name) {
     if (QFileInfo::exists(sysRoot + "/class/block/" + name + "/partition"))
         return true;
-    // Fallback heuristic if /sys partition file isn't present in a minimal fixture
     static const QRegularExpression nvmePart(R"(^(nvme\d+n\d+|mmcblk\d+)p\d+$)");
     static const QRegularExpression sdPart(R"(^(sd|vd|hd|xvd)[a-z]+\d+$)");
     return nvmePart.match(name).hasMatch() || sdPart.match(name).hasMatch();
@@ -119,6 +118,29 @@ QString smbiosMemoryTypeName(quint8 type) {
     case 0x23: return "LPDDR5";
     default: return {};
     }
+}
+
+double parseFdInfoSizeMb(const QString &valStr) {
+    const QStringList parts = valStr.trimmed().split(' ', Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return 0.0;
+    bool ok = false;
+    const double num = parts[0].toDouble(&ok);
+    if (!ok)
+        return 0.0;
+    if (parts.size() < 2)
+        return num / (1024.0 * 1024.0);
+    const QString unit = parts[1].toLower();
+    if (unit == "kib" || unit == "kb") return num / 1024.0;
+    if (unit == "mib" || unit == "mb") return num;
+    if (unit == "gib" || unit == "gb") return num * 1024.0;
+    return num / (1024.0 * 1024.0);
+}
+
+QString parseActiveScheduler(const QString &schedText) {
+    static const QRegularExpression activeRe(R"(\[([^\]]+)\])");
+    const auto m = activeRe.match(schedText);
+    return m.hasMatch() ? m.captured(1) : schedText.trimmed().section(' ', 0, 0);
 }
 
 } // namespace
@@ -192,16 +214,106 @@ ProcessBrief ProcessBrief::fromMap(const QVariantMap &map) {
     return p;
 }
 
-QVariantMap TelemetrySample::toMap() const {
-    QVariantList coreList;
-    coreList.reserve(cores.size());
-    for (const auto &c : cores)
-        coreList.append(c.toMap());
+QVariantMap GpuClientBrief::toMap() const {
+    return {
+        {"pid", pid},
+        {"name", name},
+        {"driver", driver},
+        {"vramMb", vramMb},
+        {"gttMb", gttMb},
+        {"enginePct", enginePct},
+    };
+}
 
-    QVariantList procList;
+GpuClientBrief GpuClientBrief::fromMap(const QVariantMap &map) {
+    GpuClientBrief c;
+    c.pid = map.value("pid").toLongLong();
+    c.name = map.value("name").toString();
+    c.driver = map.value("driver").toString();
+    c.vramMb = map.value("vramMb").toDouble();
+    c.gttMb = map.value("gttMb").toDouble();
+    c.enginePct = map.value("enginePct").toDouble();
+    return c;
+}
+
+QVariantMap DiskDeviceTelemetry::toMap() const {
+    return {
+        {"name", name},
+        {"readMbps", readMbps},
+        {"writeMbps", writeMbps},
+        {"iops", iops},
+        {"busyPct", busyPct},
+        {"scheduler", scheduler},
+    };
+}
+
+DiskDeviceTelemetry DiskDeviceTelemetry::fromMap(const QVariantMap &map) {
+    DiskDeviceTelemetry d;
+    d.name = map.value("name").toString();
+    d.readMbps = map.value("readMbps").toDouble();
+    d.writeMbps = map.value("writeMbps").toDouble();
+    d.iops = map.value("iops").toDouble();
+    d.busyPct = map.value("busyPct").toDouble();
+    d.scheduler = map.value("scheduler").toString();
+    return d;
+}
+
+QVariantMap NetInterfaceTelemetry::toMap() const {
+    return {
+        {"name", name},
+        {"rxMbps", rxMbps},
+        {"txMbps", txMbps},
+        {"drops", drops},
+        {"errors", errors},
+        {"linkSpeedMbps", linkSpeedMbps},
+        {"operstate", operstate},
+    };
+}
+
+NetInterfaceTelemetry NetInterfaceTelemetry::fromMap(const QVariantMap &map) {
+    NetInterfaceTelemetry n;
+    n.name = map.value("name").toString();
+    n.rxMbps = map.value("rxMbps").toDouble();
+    n.txMbps = map.value("txMbps").toDouble();
+    n.drops = map.value("drops").toLongLong();
+    n.errors = map.value("errors").toLongLong();
+    n.linkSpeedMbps = map.value("linkSpeedMbps", -1).toInt();
+    n.operstate = map.value("operstate").toString();
+    return n;
+}
+
+QVariantMap ThermalSensorTelemetry::toMap() const {
+    return {{"source", source}, {"label", label}, {"tempC", tempC}};
+}
+
+ThermalSensorTelemetry ThermalSensorTelemetry::fromMap(const QVariantMap &map) {
+    return {map.value("source").toString(), map.value("label").toString(), map.value("tempC").toDouble()};
+}
+
+QVariantMap FanSensorTelemetry::toMap() const {
+    return {{"source", source}, {"label", label}, {"rpm", rpm}};
+}
+
+FanSensorTelemetry FanSensorTelemetry::fromMap(const QVariantMap &map) {
+    return {map.value("source").toString(), map.value("label").toString(), map.value("rpm").toDouble()};
+}
+
+QVariantMap TelemetrySample::toMap() const {
+    QVariantList coreList, procList, gpuClientList, diskList, netList, thermalList, fanList;
+    coreList.reserve(cores.size());
+    for (const auto &c : cores) coreList.append(c.toMap());
     procList.reserve(topProcesses.size());
-    for (const auto &p : topProcesses)
-        procList.append(p.toMap());
+    for (const auto &p : topProcesses) procList.append(p.toMap());
+    gpuClientList.reserve(gpuClients.size());
+    for (const auto &g : gpuClients) gpuClientList.append(g.toMap());
+    diskList.reserve(disks.size());
+    for (const auto &d : disks) diskList.append(d.toMap());
+    netList.reserve(netInterfaces.size());
+    for (const auto &n : netInterfaces) netList.append(n.toMap());
+    thermalList.reserve(thermals.size());
+    for (const auto &t : thermals) thermalList.append(t.toMap());
+    fanList.reserve(fans.size());
+    for (const auto &f : fans) fanList.append(f.toMap());
 
     return {
         {"timestampMs", timestampMs},
@@ -220,9 +332,16 @@ QVariantMap TelemetrySample::toMap() const {
         {"physicalCoreCount", physicalCoreCount},
         {"numaNodeCount", numaNodeCount},
         {"cpuModel", cpuModel},
+        {"cpuGovernor", cpuGovernor},
+        {"load1", load1},
+        {"load5", load5},
+        {"load15", load15},
+        {"ctxSwitchesPerSec", ctxSwitchesPerSec},
+        {"interruptsPerSec", interruptsPerSec},
         {"cores", coreList},
         {"gpuName", gpuName},
         {"gpuDriver", gpuDriver},
+        {"gpuPcieLink", gpuPcieLink},
         {"gpuUtil", gpuUtil.toMap()},
         {"gpuVramUsedMb", gpuVramUsedMb.toMap()},
         {"gpuVramTotalMb", gpuVramTotalMb.toMap()},
@@ -231,9 +350,17 @@ QVariantMap TelemetrySample::toMap() const {
         {"gpuTempC", gpuTempC.toMap()},
         {"gpuFreqMhz", gpuFreqMhz.toMap()},
         {"gpuPowerW", gpuPowerW.toMap()},
+        {"gpuPowerCapW", gpuPowerCapW.toMap()},
+        {"gpuClients", gpuClientList},
         {"ramUsedMb", ramUsedMb.toMap()},
         {"ramTotalMb", ramTotalMb.toMap()},
         {"ramAvailableMb", ramAvailableMb.toMap()},
+        {"memActiveAnonMb", memActiveAnonMb},
+        {"memFileCacheMb", memFileCacheMb},
+        {"memSlabMb", memSlabMb},
+        {"memBuffersMb", memBuffersMb},
+        {"memDirtyMb", memDirtyMb},
+        {"memWritebackMb", memWritebackMb},
         {"zramUsedMb", zramUsedMb.toMap()},
         {"zramOrigMb", zramOrigMb.toMap()},
         {"swapUsedMb", swapUsedMb.toMap()},
@@ -250,17 +377,23 @@ QVariantMap TelemetrySample::toMap() const {
         {"diskWriteMbps", diskWriteMbps.toMap()},
         {"diskIops", diskIops.toMap()},
         {"diskBusyPct", diskBusyPct.toMap()},
+        {"disks", diskList},
         {"primaryNic", primaryNic},
         {"netRxMbps", netRxMbps.toMap()},
         {"netTxMbps", netTxMbps.toMap()},
         {"netDrops", netDrops},
         {"netErrors", netErrors},
+        {"netInterfaces", netList},
         {"cpuPowerW", cpuPowerW.toMap()},
         {"batteryPowerW", batteryPowerW.toMap()},
         {"batteryPct", batteryPct.toMap()},
+        {"batteryHealthPct", batteryHealthPct.toMap()},
+        {"batteryCycles", batteryCycles},
         {"batteryStatus", batteryStatus},
         {"cpuTempC", cpuTempC.toMap()},
         {"fanRpm", fanRpm.toMap()},
+        {"thermals", thermalList},
+        {"fans", fanList},
         {"selfMonitorEnabled", selfMonitorEnabled},
         {"selfCpuPct", selfCpuPct.toMap()},
         {"selfRssMb", selfRssMb.toMap()},
@@ -289,6 +422,12 @@ TelemetrySample TelemetrySample::fromMap(const QVariantMap &map) {
     s.physicalCoreCount = map.value("physicalCoreCount").toInt();
     s.numaNodeCount = map.value("numaNodeCount", 1).toInt();
     s.cpuModel = map.value("cpuModel").toString();
+    s.cpuGovernor = map.value("cpuGovernor").toString();
+    s.load1 = map.value("load1").toDouble();
+    s.load5 = map.value("load5").toDouble();
+    s.load15 = map.value("load15").toDouble();
+    s.ctxSwitchesPerSec = map.value("ctxSwitchesPerSec").toDouble();
+    s.interruptsPerSec = map.value("interruptsPerSec").toDouble();
 
     for (const QVariant &v : map.value("cores").toList()) {
         const QVariantMap cm = v.toMap();
@@ -305,6 +444,7 @@ TelemetrySample TelemetrySample::fromMap(const QVariantMap &map) {
 
     s.gpuName = map.value("gpuName").toString();
     s.gpuDriver = map.value("gpuDriver").toString();
+    s.gpuPcieLink = map.value("gpuPcieLink").toString();
     s.gpuUtil = SensorReading::fromMap(map.value("gpuUtil").toMap());
     s.gpuVramUsedMb = SensorReading::fromMap(map.value("gpuVramUsedMb").toMap());
     s.gpuVramTotalMb = SensorReading::fromMap(map.value("gpuVramTotalMb").toMap());
@@ -313,10 +453,19 @@ TelemetrySample TelemetrySample::fromMap(const QVariantMap &map) {
     s.gpuTempC = SensorReading::fromMap(map.value("gpuTempC").toMap());
     s.gpuFreqMhz = SensorReading::fromMap(map.value("gpuFreqMhz").toMap());
     s.gpuPowerW = SensorReading::fromMap(map.value("gpuPowerW").toMap());
+    s.gpuPowerCapW = SensorReading::fromMap(map.value("gpuPowerCapW").toMap());
+    for (const QVariant &v : map.value("gpuClients").toList())
+        s.gpuClients.append(GpuClientBrief::fromMap(v.toMap()));
 
     s.ramUsedMb = SensorReading::fromMap(map.value("ramUsedMb").toMap());
     s.ramTotalMb = SensorReading::fromMap(map.value("ramTotalMb").toMap());
     s.ramAvailableMb = SensorReading::fromMap(map.value("ramAvailableMb").toMap());
+    s.memActiveAnonMb = map.value("memActiveAnonMb").toDouble();
+    s.memFileCacheMb = map.value("memFileCacheMb").toDouble();
+    s.memSlabMb = map.value("memSlabMb").toDouble();
+    s.memBuffersMb = map.value("memBuffersMb").toDouble();
+    s.memDirtyMb = map.value("memDirtyMb").toDouble();
+    s.memWritebackMb = map.value("memWritebackMb").toDouble();
     s.zramUsedMb = SensorReading::fromMap(map.value("zramUsedMb").toMap());
     s.zramOrigMb = SensorReading::fromMap(map.value("zramOrigMb").toMap());
     s.swapUsedMb = SensorReading::fromMap(map.value("swapUsedMb").toMap());
@@ -335,19 +484,29 @@ TelemetrySample TelemetrySample::fromMap(const QVariantMap &map) {
     s.diskWriteMbps = SensorReading::fromMap(map.value("diskWriteMbps").toMap());
     s.diskIops = SensorReading::fromMap(map.value("diskIops").toMap());
     s.diskBusyPct = SensorReading::fromMap(map.value("diskBusyPct").toMap());
+    for (const QVariant &v : map.value("disks").toList())
+        s.disks.append(DiskDeviceTelemetry::fromMap(v.toMap()));
 
     s.primaryNic = map.value("primaryNic").toString();
     s.netRxMbps = SensorReading::fromMap(map.value("netRxMbps").toMap());
     s.netTxMbps = SensorReading::fromMap(map.value("netTxMbps").toMap());
     s.netDrops = map.value("netDrops").toLongLong();
     s.netErrors = map.value("netErrors").toLongLong();
+    for (const QVariant &v : map.value("netInterfaces").toList())
+        s.netInterfaces.append(NetInterfaceTelemetry::fromMap(v.toMap()));
 
     s.cpuPowerW = SensorReading::fromMap(map.value("cpuPowerW").toMap());
     s.batteryPowerW = SensorReading::fromMap(map.value("batteryPowerW").toMap());
     s.batteryPct = SensorReading::fromMap(map.value("batteryPct").toMap());
+    s.batteryHealthPct = SensorReading::fromMap(map.value("batteryHealthPct").toMap());
+    s.batteryCycles = map.value("batteryCycles", -1).toInt();
     s.batteryStatus = map.value("batteryStatus").toString();
     s.cpuTempC = SensorReading::fromMap(map.value("cpuTempC").toMap());
     s.fanRpm = SensorReading::fromMap(map.value("fanRpm").toMap());
+    for (const QVariant &v : map.value("thermals").toList())
+        s.thermals.append(ThermalSensorTelemetry::fromMap(v.toMap()));
+    for (const QVariant &v : map.value("fans").toList())
+        s.fans.append(FanSensorTelemetry::fromMap(v.toMap()));
 
     s.selfMonitorEnabled = map.value("selfMonitorEnabled", true).toBool();
     s.selfCpuPct = SensorReading::fromMap(map.value("selfCpuPct").toMap());
@@ -384,6 +543,46 @@ QList<int> TelemetryCollector::parseCpuList(const QString &listText) {
         }
     }
     return ids;
+}
+
+bool TelemetryCollector::parseDrmFdInfo(const QString &text, QString *driverOut, QString *clientIdOut,
+                                        double *vramMbOut, double *gttMbOut, quint64 *engineNsOut) {
+    QString driver, clientId;
+    double vramMb = 0.0, gttMb = 0.0;
+    quint64 engineNs = 0;
+
+    for (const QString &line : text.split('\n', Qt::SkipEmptyParts)) {
+        const qsizetype colon = line.indexOf(':');
+        if (colon < 0)
+            continue;
+        const QString key = line.left(colon).trimmed();
+        const QString val = line.mid(colon + 1).trimmed();
+
+        if (key == "drm-driver") {
+            driver = val;
+        } else if (key == "drm-client-id") {
+            clientId = val;
+        } else if (key == "drm-memory-vram" || key == "drm-resident-vram") {
+            vramMb = qMax(vramMb, parseFdInfoSizeMb(val));
+        } else if (key == "drm-memory-gtt" || key == "drm-resident-gtt") {
+            gttMb = qMax(gttMb, parseFdInfoSizeMb(val));
+        } else if (key == "drm-engine-gfx" || key == "drm-engine-render" || key == "drm-engine-compute") {
+            const QString numStr = val.section(' ', 0, 0);
+            bool ok = false;
+            const quint64 ns = numStr.toULongLong(&ok);
+            if (ok)
+                engineNs += ns;
+        }
+    }
+
+    if (driver.isEmpty())
+        return false;
+    if (driverOut) *driverOut = driver;
+    if (clientIdOut) *clientIdOut = clientId;
+    if (vramMbOut) *vramMbOut = vramMb;
+    if (gttMbOut) *gttMbOut = gttMb;
+    if (engineNsOut) *engineNsOut = engineNs;
+    return true;
 }
 
 QString TelemetryCollector::parseSmbiosMemorySpec(const QByteArray &dmiBytes, double *configuredMtPerSec) {
@@ -443,14 +642,13 @@ QString TelemetryCollector::parseSmbiosMemorySpec(const QByteArray &dmiBytes, do
             }
         }
 
-        // Advance past the double-null string table terminator.
         qsizetype strPos = pos + structLen;
         while (strPos + 1 < len && !(data[strPos] == 0 && data[strPos + 1] == 0))
             ++strPos;
         if (strPos + 1 >= len)
             break;
         pos = strPos + 2;
-        if (type == 127) // End-of-table
+        if (type == 127)
             break;
     }
 
@@ -541,7 +739,6 @@ void TelemetryCollector::ensureStaticTopology() {
         }
     }
 
-    // Fall back to frequency-tier grouping only when distinct P/E tiers clearly exist (>15% spread).
     if (pCores.isEmpty() && eCores.isEmpty() && highestMaxFreq > 0 && lowestMaxFreq < UINT64_MAX
         && highestMaxFreq > lowestMaxFreq * 115 / 100) {
         const quint64 midpoint = (highestMaxFreq + lowestMaxFreq) / 2;
@@ -570,10 +767,24 @@ void TelemetryCollector::ensureStaticTopology() {
     m_numaNodes = qMax(1, numaSet.size());
 }
 
-void TelemetryCollector::collectCpu(TelemetrySample &out, double /*dtSec*/) {
+void TelemetryCollector::collectCpu(TelemetrySample &out, double dtSec) {
     out.cpuModel = m_cpuModel;
     out.physicalCoreCount = m_physicalCores;
     out.numaNodeCount = m_numaNodes;
+
+    QString gov;
+    if (readText(m_paths.sysRoot + "/devices/system/cpu/cpu0/cpufreq/scaling_governor", gov, 64) == ReadStatus::Ok)
+        out.cpuGovernor = gov.trimmed();
+
+    QString loadavg;
+    if (readText(m_paths.procRoot + "/loadavg", loadavg, 128) == ReadStatus::Ok) {
+        const QStringList cols = loadavg.trimmed().split(' ', Qt::SkipEmptyParts);
+        if (cols.size() >= 3) {
+            out.load1 = cols[0].toDouble();
+            out.load5 = cols[1].toDouble();
+            out.load15 = cols[2].toDouble();
+        }
+    }
 
     QString statText;
     const ReadStatus st = readText(m_paths.procRoot + "/stat", statText, 256 * 1024);
@@ -599,6 +810,20 @@ void TelemetryCollector::collectCpu(TelemetrySample &out, double /*dtSec*/) {
     int pCount = 0, eCount = 0;
 
     for (const QString &line : statText.split('\n', Qt::SkipEmptyParts)) {
+        if (line.startsWith("ctxt ")) {
+            const quint64 cur = line.section(' ', 1, 1).toULongLong();
+            if (m_hasPrevSample && dtSec > 0.05 && cur >= m_prevCtxt)
+                out.ctxSwitchesPerSec = static_cast<double>(cur - m_prevCtxt) / dtSec;
+            m_prevCtxt = cur;
+            continue;
+        }
+        if (line.startsWith("intr ")) {
+            const quint64 cur = line.section(' ', 1, 1).toULongLong();
+            if (m_hasPrevSample && dtSec > 0.05 && cur >= m_prevIntr)
+                out.interruptsPerSec = static_cast<double>(cur - m_prevIntr) / dtSec;
+            m_prevIntr = cur;
+            continue;
+        }
         if (!line.startsWith("cpu"))
             continue;
         const QStringList cols = line.split(' ', Qt::SkipEmptyParts);
@@ -715,6 +940,13 @@ void TelemetryCollector::collectMemory(TelemetrySample &out) {
     out.ramAvailableMb = {availMb, SensorState::Measured, "MiB", "/proc/meminfo"};
     out.ramUsedMb = {usedMb, SensorState::Measured, "MiB", "/proc/meminfo"};
 
+    out.memActiveAnonMb = static_cast<double>(kb.value("AnonPages", kb.value("Active(anon)"))) / 1024.0;
+    out.memFileCacheMb = static_cast<double>(kb.value("Cached")) / 1024.0;
+    out.memSlabMb = static_cast<double>(kb.value("Slab")) / 1024.0;
+    out.memBuffersMb = static_cast<double>(kb.value("Buffers")) / 1024.0;
+    out.memDirtyMb = static_cast<double>(kb.value("Dirty")) / 1024.0;
+    out.memWritebackMb = static_cast<double>(kb.value("Writeback")) / 1024.0;
+
     const double swapTotalMb = static_cast<double>(kb.value("SwapTotal")) / 1024.0;
     const double swapFreeMb = static_cast<double>(kb.value("SwapFree")) / 1024.0;
     if (swapTotalMb > 0.0) {
@@ -725,7 +957,6 @@ void TelemetryCollector::collectMemory(TelemetrySample &out) {
         out.swapUsedMb = out.swapTotalMb;
     }
 
-    // zRAM devices under /sys/block/zram*
     const QDir blockDir(m_paths.sysRoot + "/block");
     const QStringList zrams = blockDir.entryList({"zram*"}, QDir::Dirs);
     quint64 zramOrig = 0, zramCompr = 0;
@@ -752,7 +983,6 @@ void TelemetryCollector::collectMemory(TelemetrySample &out) {
         out.zramOrigMb = out.zramUsedMb;
     }
 
-    // SMBIOS / DMI RAM specs
     QByteArray dmiBytes;
     const ReadStatus dmiSt = readBytes(m_paths.sysRoot + "/firmware/dmi/tables/DMI", dmiBytes, 128 * 1024);
     if (dmiSt == ReadStatus::Ok) {
@@ -826,6 +1056,12 @@ void TelemetryCollector::collectDisk(TelemetrySample &out, double dtSec) {
         cur.ioMs = cols[12].toULongLong();
         nextDisks.insert(dev, cur);
 
+        DiskDeviceTelemetry dtDev;
+        dtDev.name = dev;
+        QString sched;
+        if (readText(m_paths.sysRoot + "/block/" + dev + "/queue/scheduler", sched, 128) == ReadStatus::Ok)
+            dtDev.scheduler = parseActiveScheduler(sched);
+
         if (m_hasPrevSample && dtSec > 0.05 && m_prevDisks.contains(dev)) {
             const DiskSnapshot prev = m_prevDisks.value(dev);
             const quint64 dReadSec = cur.readSectors >= prev.readSectors ? cur.readSectors - prev.readSectors : 0;
@@ -834,17 +1070,17 @@ void TelemetryCollector::collectDisk(TelemetrySample &out, double dtSec) {
                                 + (cur.writes >= prev.writes ? cur.writes - prev.writes : 0);
             const quint64 dIoMs = cur.ioMs >= prev.ioMs ? cur.ioMs - prev.ioMs : 0;
 
-            const double rMbps = (static_cast<double>(dReadSec) * 512.0) / (1024.0 * 1024.0 * dtSec);
-            const double wMbps = (static_cast<double>(dWriteSec) * 512.0) / (1024.0 * 1024.0 * dtSec);
-            const double iops = static_cast<double>(dIo) / dtSec;
-            const double busy = qBound(0.0, static_cast<double>(dIoMs) * 100.0 / (dtSec * 1000.0), 100.0);
+            dtDev.readMbps = (static_cast<double>(dReadSec) * 512.0) / (1024.0 * 1024.0 * dtSec);
+            dtDev.writeMbps = (static_cast<double>(dWriteSec) * 512.0) / (1024.0 * 1024.0 * dtSec);
+            dtDev.iops = static_cast<double>(dIo) / dtSec;
+            dtDev.busyPct = qBound(0.0, static_cast<double>(dIoMs) * 100.0 / (dtSec * 1000.0), 100.0);
 
-            totalReadMbps += rMbps;
-            totalWriteMbps += wMbps;
-            totalIops += iops;
-            maxBusyPct = qMax(maxBusyPct, busy);
+            totalReadMbps += dtDev.readMbps;
+            totalWriteMbps += dtDev.writeMbps;
+            totalIops += dtDev.iops;
+            maxBusyPct = qMax(maxBusyPct, dtDev.busyPct);
 
-            const double score = rMbps + wMbps + (busy * 0.1);
+            const double score = dtDev.readMbps + dtDev.writeMbps + (dtDev.busyPct * 0.1);
             if (score > busiestScore || (busiestDev.isEmpty() && cur.reads + cur.writes > 0)) {
                 busiestScore = score;
                 busiestDev = dev;
@@ -852,6 +1088,7 @@ void TelemetryCollector::collectDisk(TelemetrySample &out, double dtSec) {
         } else if (busiestDev.isEmpty()) {
             busiestDev = dev;
         }
+        out.disks.append(dtDev);
     }
 
     m_prevDisks = nextDisks;
@@ -906,21 +1143,33 @@ void TelemetryCollector::collectNetwork(TelemetrySample &out, double dtSec) {
         totalDrops += cur.drops;
         totalErrs += cur.errs;
 
+        NetInterfaceTelemetry nif;
+        nif.name = iface;
+        nif.drops = cur.drops;
+        nif.errors = cur.errs;
+        QString op;
+        if (readText(m_paths.sysRoot + "/class/net/" + iface + "/operstate", op, 32) == ReadStatus::Ok)
+            nif.operstate = op.trimmed();
+        double spd = -1.0;
+        if (readDouble(m_paths.sysRoot + "/class/net/" + iface + "/speed", spd) == ReadStatus::Ok && spd > 0.0)
+            nif.linkSpeedMbps = static_cast<int>(spd);
+
         if (m_hasPrevSample && dtSec > 0.05 && m_prevNets.contains(iface)) {
             const NetSnapshot prev = m_prevNets.value(iface);
             const quint64 dRx = cur.rxBytes >= prev.rxBytes ? cur.rxBytes - prev.rxBytes : 0;
             const quint64 dTx = cur.txBytes >= prev.txBytes ? cur.txBytes - prev.txBytes : 0;
-            const double rxMbps = static_cast<double>(dRx) * 8.0 / (1000.0 * 1000.0 * dtSec);
-            const double txMbps = static_cast<double>(dTx) * 8.0 / (1000.0 * 1000.0 * dtSec);
-            totalRxMbps += rxMbps;
-            totalTxMbps += txMbps;
-            if (rxMbps + txMbps > busiestScore || (busiestNic.isEmpty() && (cur.rxBytes + cur.txBytes) > 0)) {
-                busiestScore = rxMbps + txMbps;
+            nif.rxMbps = static_cast<double>(dRx) * 8.0 / (1000.0 * 1000.0 * dtSec);
+            nif.txMbps = static_cast<double>(dTx) * 8.0 / (1000.0 * 1000.0 * dtSec);
+            totalRxMbps += nif.rxMbps;
+            totalTxMbps += nif.txMbps;
+            if (nif.rxMbps + nif.txMbps > busiestScore || (busiestNic.isEmpty() && (cur.rxBytes + cur.txBytes) > 0)) {
+                busiestScore = nif.rxMbps + nif.txMbps;
                 busiestNic = iface;
             }
         } else if (busiestNic.isEmpty() && (cur.rxBytes + cur.txBytes) > 0) {
             busiestNic = iface;
         }
+        out.netInterfaces.append(nif);
     }
 
     m_prevNets = nextNets;
@@ -937,7 +1186,84 @@ void TelemetryCollector::collectNetwork(TelemetrySample &out, double dtSec) {
     }
 }
 
-void TelemetryCollector::collectGpu(TelemetrySample &out) {
+void TelemetryCollector::collectGpuClients(TelemetrySample &out, double dtSec) {
+    const QDir procDir(m_paths.procRoot);
+    const QStringList entries = procDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    const uid_t myUid = ::getuid();
+    QHash<QString, quint64> nextEngineNs;
+
+    for (const QString &entry : entries) {
+        bool ok = false;
+        const qint64 pid = entry.toLongLong(&ok);
+        if (!ok || pid <= 0)
+            continue;
+        const QString base = procDir.filePath(entry);
+        if (QFileInfo(base).ownerId() != myUid)
+            continue;
+
+        const QDir fdDir(base + "/fd");
+        const QFileInfoList fds = fdDir.entryInfoList(QDir::Files | QDir::System | QDir::NoDotAndDotDot);
+        QSet<QString> seenClients;
+        double totalVram = 0.0, totalGtt = 0.0;
+        quint64 totalEngineNs = 0;
+        QString drv;
+
+        for (const QFileInfo &fi : fds) {
+            char linkBuf[256];
+            const ssize_t n = ::readlink(fi.filePath().toUtf8().constData(), linkBuf, sizeof(linkBuf) - 1);
+            if (n <= 0)
+                continue;
+            linkBuf[n] = '\0';
+            const QString target = QString::fromUtf8(linkBuf);
+            if (!target.startsWith("/dev/dri/"))
+                continue;
+
+            QString fdInfoText;
+            if (readText(base + "/fdinfo/" + fi.fileName(), fdInfoText, 8192) != ReadStatus::Ok)
+                continue;
+            QString d, cid;
+            double vMb = 0.0, gMb = 0.0;
+            quint64 eng = 0;
+            if (!parseDrmFdInfo(fdInfoText, &d, &cid, &vMb, &gMb, &eng))
+                continue;
+            const QString key = cid.isEmpty() ? fi.fileName() : cid;
+            if (seenClients.contains(key))
+                continue;
+            seenClients.insert(key);
+            drv = d;
+            totalVram += vMb;
+            totalGtt += gMb;
+            totalEngineNs += eng;
+        }
+
+        if (seenClients.isEmpty())
+            continue;
+
+        QString comm;
+        readText(base + "/comm", comm, 64);
+        const QString procKey = QString("%1:%2").arg(pid).arg(comm.trimmed());
+        nextEngineNs.insert(procKey, totalEngineNs);
+        double engPct = 0.0;
+        if (dtSec > 0.05 && m_prevGpuEngineNs.contains(procKey) && totalEngineNs >= m_prevGpuEngineNs.value(procKey)) {
+            const quint64 dNs = totalEngineNs - m_prevGpuEngineNs.value(procKey);
+            engPct = qBound(0.0, (static_cast<double>(dNs) / (dtSec * 1e9)) * 100.0, 100.0);
+        }
+
+        if (totalVram > 0.01 || totalGtt > 0.01 || engPct > 0.1) {
+            out.gpuClients.append({pid, comm.trimmed(), drv, totalVram, totalGtt, engPct});
+        }
+    }
+
+    m_prevGpuEngineNs = std::move(nextEngineNs);
+    std::sort(out.gpuClients.begin(), out.gpuClients.end(), [](const GpuClientBrief &a, const GpuClientBrief &b) {
+        if (a.enginePct != b.enginePct) return a.enginePct > b.enginePct;
+        return (a.vramMb + a.gttMb) > (b.vramMb + b.gttMb);
+    });
+    if (out.gpuClients.size() > 8)
+        out.gpuClients.resize(8);
+}
+
+void TelemetryCollector::collectGpu(TelemetrySample &out, double dtSec) {
     const QDir drmDir(m_paths.sysRoot + "/class/drm");
     const QStringList cards = drmDir.entryList({"card[0-9]*"}, QDir::Dirs, QDir::Name);
     QString selectedCard;
@@ -978,7 +1304,12 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
     else
         out.gpuName = driverName.isEmpty() ? "DRM GPU" : driverName;
 
-    // Utilization
+    QString pcieSpd, pcieWidth;
+    if (readText(selectedCard + "/current_link_speed", pcieSpd, 64) == ReadStatus::Ok
+        && readText(selectedCard + "/current_link_width", pcieWidth, 32) == ReadStatus::Ok) {
+        out.gpuPcieLink = QString("%1 x%2").arg(pcieSpd.trimmed(), pcieWidth.trimmed());
+    }
+
     double busy = 0.0;
     const ReadStatus busySt = readDouble(selectedCard + "/gpu_busy_percent", busy);
     if (busySt == ReadStatus::Ok)
@@ -986,7 +1317,6 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
     else
         out.gpuUtil = makeFromStatus(busySt, "%", "GPU busy % unsupported by driver", "GPU busy % restricted");
 
-    // VRAM & GTT
     quint64 vramUsed = 0, vramTotal = 0;
     const ReadStatus vuSt = readUInt64(selectedCard + "/mem_info_vram_used", vramUsed);
     const ReadStatus vtSt = readUInt64(selectedCard + "/mem_info_vram_total", vramTotal);
@@ -1005,7 +1335,6 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
         out.gpuGttTotalMb = {static_cast<double>(gttTotal) / (1024.0 * 1024.0), SensorState::Measured, "MiB", "sysfs GTT"};
     }
 
-    // GPU hwmon (temperature, frequency, power)
     const QDir gpuHwmonDir(selectedCard + "/hwmon");
     const QStringList hwmons = gpuHwmonDir.entryList({"hwmon*"}, QDir::Dirs, QDir::Name);
     if (!hwmons.isEmpty()) {
@@ -1018,6 +1347,8 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
         if (readDouble(hw + "/power1_average", val) == ReadStatus::Ok
             || readDouble(hw + "/power1_input", val) == ReadStatus::Ok)
             out.gpuPowerW = {val / 1000000.0, SensorState::Measured, "W", "GPU hwmon"};
+        if (readDouble(hw + "/power1_cap", val) == ReadStatus::Ok && val > 0.0)
+            out.gpuPowerCapW = {val / 1000000.0, SensorState::Measured, "W", "GPU power cap"};
     }
 
     if (out.gpuTempC.state == SensorState::Unavailable)
@@ -1032,7 +1363,6 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
     if (out.gpuPowerW.state == SensorState::Unavailable)
         out.gpuPowerW.detail = "No GPU power sensor";
 
-    // NVIDIA proprietary fallback when DRM sysfs lacks telemetry and nvidia-smi exists
     if (m_paths.allowExternalProbes && vendor == "0x10de" && driverName == "nvidia"
         && out.gpuUtil.state != SensorState::Measured) {
         const QString smi = QStandardPaths::findExecutable("nvidia-smi");
@@ -1061,10 +1391,11 @@ void TelemetryCollector::collectGpu(TelemetrySample &out) {
             }
         }
     }
+
+    collectGpuClients(out, dtSec);
 }
 
 void TelemetryCollector::collectPowerAndThermals(TelemetrySample &out, double dtSec) {
-    // 1. CPU RAPL powercap
     const QString raplBase = m_paths.sysRoot + "/class/powercap/intel-rapl:0";
     quint64 energyUj = 0;
     const ReadStatus raplSt = readUInt64(raplBase + "/energy_uj", energyUj);
@@ -1087,7 +1418,6 @@ void TelemetryCollector::collectPowerAndThermals(TelemetrySample &out, double dt
                                        "Restricted (enable sensor access for CPU watts)");
     }
 
-    // 2. Battery
     const QDir psyDir(m_paths.sysRoot + "/class/power_supply");
     const QStringList bats = psyDir.entryList({"BAT*"}, QDir::Dirs, QDir::Name);
     if (!bats.isEmpty()) {
@@ -1103,12 +1433,20 @@ void TelemetryCollector::collectPowerAndThermals(TelemetrySample &out, double dt
             out.batteryPowerW = {uw / 1000000.0, SensorState::Measured, "W", out.batteryStatus};
         else
             out.batteryPowerW = {0.0, SensorState::Unavailable, "W", "Battery power_now unavailable"};
+
+        double eFull = 0.0, eDesign = 0.0;
+        if (readDouble(bat + "/energy_full", eFull) == ReadStatus::Ok
+            && readDouble(bat + "/energy_full_design", eDesign) == ReadStatus::Ok && eDesign > 0.0) {
+            out.batteryHealthPct = {qBound(0.0, (eFull / eDesign) * 100.0, 100.0), SensorState::Measured, "%", bats.first()};
+        }
+        double cycles = 0.0;
+        if (readDouble(bat + "/cycle_count", cycles) == ReadStatus::Ok && cycles >= 0.0)
+            out.batteryCycles = static_cast<int>(cycles);
     } else {
         out.batteryPct = {0.0, SensorState::Unavailable, "%", "AC desktop (no battery)"};
         out.batteryPowerW = {0.0, SensorState::Unavailable, "W", "AC desktop (no battery)"};
     }
 
-    // 3. CPU temperature & Fan RPM from hwmon
     const QDir hwmonDir(m_paths.sysRoot + "/class/hwmon");
     double bestCpuTemp = -999.0;
     QString cpuTempSource;
@@ -1123,35 +1461,34 @@ void TelemetryCollector::collectPowerAndThermals(TelemetrySample &out, double dt
         if (readText(path + "/name", name, 64) != ReadStatus::Ok)
             continue;
         const QString driver = name.trimmed().toLower();
-
-        // Check CPU temp drivers first
         const bool isCpuDriver = (driver == "k10temp" || driver == "coretemp" || driver == "zenpower" || driver == "cpu_thermal");
-        if (isCpuDriver) {
-            for (const QString &tFile : QDir(path).entryList({"temp*_input"}, QDir::Files, QDir::Name)) {
-                double milli = 0.0;
-                if (readDouble(path + "/" + tFile, milli) == ReadStatus::Ok && milli > 0.0 && milli < 150000.0) {
-                    const double c = milli / 1000.0;
-                    if (c > bestCpuTemp) {
-                        bestCpuTemp = c;
-                        cpuTempSource = driver;
-                    }
-                }
-            }
-        } else if (driver == "acpitz" || driver == "asus" || driver == "thinkpad") {
+
+        for (const QString &tFile : QDir(path).entryList({"temp*_input"}, QDir::Files, QDir::Name)) {
             double milli = 0.0;
-            if (readDouble(path + "/temp1_input", milli) == ReadStatus::Ok && milli > 0.0 && milli < 150000.0) {
-                const double c = milli / 1000.0;
-                if (c > bestFallbackTemp) {
-                    bestFallbackTemp = c;
-                    fallbackSource = driver;
-                }
+            if (readDouble(path + "/" + tFile, milli) != ReadStatus::Ok || milli <= 0.0 || milli >= 150000.0)
+                continue;
+            const double c = milli / 1000.0;
+            QString lbl;
+            const QString labelFile = tFile.left(tFile.size() - 5) + "label";
+            readText(path + "/" + labelFile, lbl, 64);
+            out.thermals.append({driver, lbl.trimmed().isEmpty() ? tFile.section('_', 0, 0) : lbl.trimmed(), c});
+
+            if (isCpuDriver && c > bestCpuTemp) {
+                bestCpuTemp = c;
+                cpuTempSource = driver;
+            } else if ((driver == "acpitz" || driver == "asus" || driver == "thinkpad") && c > bestFallbackTemp) {
+                bestFallbackTemp = c;
+                fallbackSource = driver;
             }
         }
 
-        // Fans
         for (const QString &fFile : QDir(path).entryList({"fan*_input"}, QDir::Files, QDir::Name)) {
             double rpm = 0.0;
             if (readDouble(path + "/" + fFile, rpm) == ReadStatus::Ok && rpm >= 0.0) {
+                QString lbl;
+                const QString labelFile = fFile.left(fFile.size() - 5) + "label";
+                readText(path + "/" + labelFile, lbl, 64);
+                out.fans.append({driver, lbl.trimmed().isEmpty() ? fFile.section('_', 0, 0) : lbl.trimmed(), rpm});
                 if (rpm > maxFan) {
                     maxFan = rpm;
                     fanSource = driver;
@@ -1198,7 +1535,6 @@ void TelemetryCollector::collectSelfOverhead(TelemetrySample &out, double dtSec)
         const qsizetype rparen = selfStat.lastIndexOf(')');
         if (rparen > 0) {
             const QStringList fields = selfStat.mid(rparen + 2).split(' ', Qt::SkipEmptyParts);
-            // fields[11]=utime, fields[12]=stime (0-indexed after state at fields[0])
             if (fields.size() > 12) {
                 const quint64 ticks = fields[11].toULongLong() + fields[12].toULongLong();
                 const long hz = sysconf(_SC_CLK_TCK);
@@ -1269,7 +1605,6 @@ void TelemetryCollector::collectTopProcesses(TelemetrySample &out, quint64 total
 
     m_prevProcTicks = std::move(nextTicks);
 
-    // Keep top 5 by CPU + top 2 by RSS (deduped) so black box ticks stay < 1 KB.
     std::sort(all.begin(), all.end(), [](const ProcessBrief &a, const ProcessBrief &b) {
         if (a.cpuPct != b.cpuPct)
             return a.cpuPct > b.cpuPct;
@@ -1301,8 +1636,6 @@ TelemetrySample TelemetryCollector::sample() {
 
     TelemetrySample out;
     out.timestampMs = QDateTime::currentMSecsSinceEpoch();
-    out.monotonicMs = QDateTime::currentMSecsSinceEpoch();
-    // Use monotonic clock if available via steady_clock for accurate dt.
     const qint64 monoMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                               std::chrono::steady_clock::now().time_since_epoch())
                               .count();
@@ -1315,7 +1648,7 @@ TelemetrySample TelemetryCollector::sample() {
     collectPsi(out);
     collectDisk(out, dtSec);
     collectNetwork(out, dtSec);
-    collectGpu(out);
+    collectGpu(out, dtSec);
     collectPowerAndThermals(out, dtSec);
     collectSelfOverhead(out, dtSec);
     collectTopProcesses(out, m_lastTotalCpuDelta);

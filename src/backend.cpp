@@ -7,11 +7,14 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QPointer>
+#include <QThreadPool>
 #include <QWindow>
 #include <algorithm>
 #include <signal.h>
@@ -94,7 +97,10 @@ Backend::Backend(Theme *theme, Settings *settings, FilePicker *filePicker, Backe
     if (m_options.socketPath.isEmpty())
         m_options.socketPath = VitalsDaemonServer::defaultSocketPath();
 
-    // Sync theme & settings bidirectionally.
+    if (m_settings) {
+        m_liveBuffer.setCapacity(m_settings->retentionMinutes() * 60);
+    }
+
     if (m_theme && m_settings) {
         m_theme->setThemeId(m_settings->themeId());
         m_theme->setMeterStyle(m_settings->meterStyle());
@@ -107,6 +113,8 @@ Backend::Backend(Theme *theme, Settings *settings, FilePicker *filePicker, Backe
         connect(m_settings, &Settings::preferencesChanged, this, [this] {
             m_theme->setThemeId(m_settings->themeId());
             m_theme->setMeterStyle(m_settings->meterStyle());
+            m_liveBuffer.setCapacity(m_settings->retentionMinutes() * 60);
+            emit dataChanged();
         });
         connect(m_settings, &Settings::daemonChanged, this, [this] {
             if (m_settings->daemonServiceEnabled() && !m_daemonConnected)
@@ -124,9 +132,7 @@ Backend::Backend(Theme *theme, Settings *settings, FilePicker *filePicker, Backe
         connect(m_worker, &TelemetryWorker::telemetryReady, this, [this](const TelemetrySample &sample) {
             if (!m_paused && !m_daemonConnected) {
                 m_liveBuffer.append(sample, 1000);
-                if (!m_replayMode && m_scrubIndex < 0)
-                    emit dataChanged();
-                else if (!m_replayMode)
+                if (!m_replayMode)
                     emit dataChanged();
             }
         });
@@ -166,7 +172,6 @@ Backend::Backend(Theme *theme, Settings *settings, FilePicker *filePicker, Backe
 
         connectToDaemon();
 
-        // Warm up local baseline immediately (0ms and 250ms) so metrics aren't blank on launch.
         const bool selfMon = m_settings ? m_settings->selfMonitorEnabled() : true;
         emit requestCollectTelemetry(selfMon);
         QTimer::singleShot(250, this, [this] {
@@ -200,10 +205,13 @@ Backend::Backend(Theme *theme, Settings *settings, FilePicker *filePicker, Backe
         m_daemonRetryTimer.start();
 
         refreshWorkloadsNow();
+        refreshCoredumps();
     }
 }
 
 Backend::~Backend() {
+    m_cancelScan.store(true);
+    m_cancelProbe.store(true);
     m_sampleTimer.stop();
     m_workloadTimer.stop();
     m_daemonRetryTimer.stop();
@@ -264,13 +272,32 @@ TelemetrySample Backend::activeSample() const {
 }
 
 void Backend::setWorkspace(int ws) {
-    const int clamped = qBound(0, ws, 2);
+    const int clamped = qBound(0, ws, 4);
     if (m_workspace == clamped)
         return;
     m_workspace = clamped;
     emit workspaceChanged();
-    if (m_workspace == 2)
+    if (m_workspace == 1)
+        refreshCoredumps();
+    else if (m_workspace == 2)
         refreshWorkloadsNow();
+    else if (m_workspace == 3 && !m_footprintLoaded)
+        refreshFootprint();
+}
+
+void Backend::setFocusedCard(const QString &cardId) {
+    const QStringList valid{"", "cpu", "gpu", "memory", "disk", "network", "power"};
+    const QString norm = valid.contains(cardId) ? cardId : QString();
+    if (m_focusedCard == norm)
+        return;
+    m_focusedCard = norm;
+    if (!m_focusedCard.isEmpty() && m_workspace != 0)
+        m_workspace = 0;
+    emit workspaceChanged();
+}
+
+void Backend::exitFocus() {
+    setFocusedCard({});
 }
 
 int Backend::sampleCount() const {
@@ -279,14 +306,15 @@ int Backend::sampleCount() const {
 
 QString Backend::historyWindowText() const {
     const BlackBoxBuffer &buf = activeBuffer();
+    const int capMin = qMax(1, buf.capacity() / 60);
     if (buf.isEmpty())
-        return tr("0s / 30m");
+        return tr("0s / %1m").arg(capMin);
     const int count = buf.count();
     const int mins = count / 60;
     const int secs = count % 60;
     const QString dur = mins > 0 ? QString("%1m %2s").arg(mins).arg(secs, 2, 10, QChar('0'))
                                  : QString("%1s").arg(secs);
-    return m_replayMode ? tr("Replay · %1").arg(dur) : tr("%1 / 30m").arg(dur);
+    return m_replayMode ? tr("Replay · %1").arg(dur) : tr("%1 / %2m").arg(dur).arg(capMin);
 }
 
 QString Backend::selectedTimestampText() const {
@@ -349,6 +377,14 @@ QVariantList Backend::timelineSeries() const {
                               : (s.batteryPowerW.state == SensorState::Measured ? s.batteryPowerW.value : -1.0);
         const BottleneckVerdict v = BlackBoxBuffer::analyzeVerdict(s);
 
+        bool hasCrash = false;
+        for (const auto &cr : m_crashes) {
+            if (qAbs(cr.timestampMs - s.timestampMs) <= 1500) {
+                hasCrash = true;
+                break;
+            }
+        }
+
         list.append(QVariantMap{
             {"t", s.timestampMs},
             {"cpu", cpuPct},
@@ -364,7 +400,8 @@ QVariantList Backend::timelineSeries() const {
             {"temp", s.cpuTempC.state == SensorState::Measured ? s.cpuTempC.value : -1.0},
             {"psi", qMax(s.psiCpuSome10.value, qMax(s.psiMemSome10.value, s.psiIoSome10.value))},
             {"gap", s.gapBefore},
-            {"spikeSeverity", v.severity},
+            {"crash", hasCrash},
+            {"spikeSeverity", hasCrash ? QString("critical") : v.severity},
         });
     }
     return list;
@@ -381,6 +418,23 @@ QVariantList Backend::spikes() const {
         list.append(m);
     }
     return list;
+}
+
+QVariantList Backend::crashMarkers() const {
+    QVariantList list;
+    list.reserve(m_crashes.size());
+    for (const auto &c : m_crashes) {
+        QVariantMap m = c.toMap();
+        const QDateTime dt = QDateTime::fromMSecsSinceEpoch(c.timestampMs);
+        m.insert("timeText", dt.toString("MM-dd HH:mm:ss"));
+        list.append(m);
+    }
+    return list;
+}
+
+void Backend::refreshCoredumps() {
+    m_crashes = BlackBoxBuffer::scanRecentCoredumps(m_options.coredumpDir, 0);
+    emit dataChanged();
 }
 
 void Backend::togglePaused() {
@@ -486,6 +540,50 @@ void Backend::importTrace(QWindow *window) {
                                    return;
                                loadTraceFile(path);
                            });
+}
+
+void Backend::compareTraceWindows() {
+    const auto &samples = activeBuffer().samples();
+    if (samples.size() < 4) {
+        setStatus(tr("Need at least 4 recorded samples to diff time windows"), true);
+        return;
+    }
+    const int mid = samples.size() / 2;
+    m_traceDiff = BlackBoxBuffer::diffTraces(samples.mid(0, mid), samples.mid(mid));
+    m_traceDiffLabel = tr("First half (%1s) vs. Second half (%2s)").arg(mid).arg(samples.size() - mid);
+    emit traceDiffChanged();
+}
+
+void Backend::compareWithTraceFile(QWindow *window) {
+    if (!m_filePicker) {
+        setStatus(tr("File picker is unavailable"), true);
+        return;
+    }
+    m_filePicker->openFile(window, tr("Compare Against Baseline Trace"),
+                           tr("Vitals Trace (*.vitals.json)"), {"*.vitals.json"},
+                           [this](const QString &path, const QString &error) {
+                               if (!error.isEmpty()) {
+                                   setStatus(error, true);
+                                   return;
+                               }
+                               if (path.isEmpty())
+                                   return;
+                               QList<TelemetrySample> baseline;
+                               QString err;
+                               if (!BlackBoxBuffer::importTrace(path, &baseline, nullptr, &err)) {
+                                   setStatus(tr("Import failed: %1").arg(err), true);
+                                   return;
+                               }
+                               m_traceDiff = BlackBoxBuffer::diffTraces(baseline, activeBuffer().samples());
+                               m_traceDiffLabel = tr("%1 vs. Active Buffer").arg(QFileInfo(path).fileName());
+                               emit traceDiffChanged();
+                           });
+}
+
+void Backend::clearTraceDiff() {
+    m_traceDiff.clear();
+    m_traceDiffLabel.clear();
+    emit traceDiffChanged();
 }
 
 bool Backend::saveTraceFile(const QString &path) {
@@ -594,7 +692,6 @@ QVariantList Backend::workloadRows() const {
         return rows;
     }
 
-    // "processes"
     QList<WorkloadProcess> filtered;
     for (const auto &p : m_processes) {
         if (!needle.isEmpty() && !p.name.toLower().contains(needle)
@@ -754,6 +851,173 @@ void Backend::refreshServicesAsync() {
 
     queryBus(QDBusConnection::sessionBus(), "user");
     queryBus(QDBusConnection::systemBus(), "system");
+}
+
+// Workspace 4: Hardware & Footprint
+void Backend::setFootprintTab(const QString &tab) {
+    const QStringList valid{"treemap", "storage", "connections", "packages"};
+    const QString norm = valid.contains(tab) ? tab : "treemap";
+    if (m_footprintTab == norm)
+        return;
+    m_footprintTab = norm;
+    emit footprintChanged();
+}
+
+void Backend::setFootprintSearch(const QString &search) {
+    if (m_footprintSearch == search)
+        return;
+    m_footprintSearch = search;
+    emit footprintChanged();
+}
+
+QVariantList Backend::storageHealth() const {
+    QVariantList list;
+    for (const auto &e : m_storageHealth)
+        list.append(e.toMap());
+    return list;
+}
+
+QVariantList Backend::networkConnections() const {
+    const QString needle = m_footprintSearch.trimmed().toLower();
+    QVariantList list;
+    for (const auto &c : m_connections) {
+        if (!needle.isEmpty() && !c.processName.toLower().contains(needle)
+            && !c.localAddress.toLower().contains(needle)
+            && !c.remoteAddress.toLower().contains(needle)
+            && !QString::number(c.localPort).contains(needle)
+            && !c.state.toLower().contains(needle)) {
+            continue;
+        }
+        list.append(c.toMap());
+    }
+    return list;
+}
+
+QVariantList Backend::packages() const {
+    const QString needle = m_footprintSearch.trimmed().toLower();
+    QVariantList list;
+    for (const auto &p : m_packages) {
+        if (!needle.isEmpty() && !p.name.toLower().contains(needle)
+            && !p.description.toLower().contains(needle)) {
+            continue;
+        }
+        list.append(p.toMap());
+    }
+    return list;
+}
+
+void Backend::scanTreemapPath(const QString &path) {
+    const QString target = path.isEmpty() ? QDir::homePath() : path;
+    m_cancelScan.store(false);
+    m_treemapBusy = true;
+    emit footprintChanged();
+
+    QPointer<Backend> self(this);
+    QThreadPool::globalInstance()->start([self, target] {
+        if (!self)
+            return;
+        const TreemapResult res = FootprintCollector::scanDirectory(target, &self->m_cancelScan);
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self, [self, res] {
+            if (!self)
+                return;
+            self->m_treemap = res;
+            self->m_treemapBusy = false;
+            emit self->footprintChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Backend::treemapNavigateUp() {
+    if (m_treemap.rootPath.isEmpty() || m_treemap.rootPath == "/")
+        return;
+    const QString parentPath = QFileInfo(m_treemap.rootPath).absolutePath();
+    if (!parentPath.isEmpty())
+        scanTreemapPath(parentPath);
+}
+
+void Backend::refreshFootprint() {
+    m_footprintLoaded = true;
+    const QString rootPath = m_treemap.rootPath.isEmpty() ? QDir::homePath() : m_treemap.rootPath;
+    scanTreemapPath(rootPath);
+
+    QPointer<Backend> self(this);
+    const QString sysRoot = m_options.telemetryPaths.sysRoot;
+    const QString procRoot = m_options.procRoot;
+    QThreadPool::globalInstance()->start([self, sysRoot, procRoot] {
+        const auto storage = FootprintCollector::collectStorageHealth(sysRoot);
+        const auto conns = FootprintCollector::collectNetworkConnections(procRoot);
+        const auto pkgs = FootprintCollector::collectPackages();
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self, [self, storage, conns, pkgs] {
+            if (!self)
+                return;
+            self->m_storageHealth = storage;
+            self->m_connections = conns;
+            self->m_packages = pkgs;
+            emit self->footprintChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// Workspace 5: Probe
+QVariantList Backend::probeResults() const {
+    QVariantList list;
+    for (const auto &r : m_probeResults)
+        list.append(r.toMap());
+    return list;
+}
+
+void Backend::runProbe(const QString &probeId) {
+    if (m_probeRunning)
+        return;
+    m_cancelProbe.store(false);
+    m_probeRunning = true;
+    m_activeProbeId = probeId;
+    emit probeChanged();
+
+    const TelemetrySample before = activeSample();
+    const double startTemp = before.cpuTempC.state == SensorState::Measured ? before.cpuTempC.value : -1.0;
+    const double gpuFreq = before.gpuFreqMhz.state == SensorState::Measured ? before.gpuFreqMhz.value : -1.0;
+    const double gpuTemp = before.gpuTempC.state == SensorState::Measured ? before.gpuTempC.value : -1.0;
+    const QString gpuName = before.gpuName;
+
+    QPointer<Backend> self(this);
+    QThreadPool::globalInstance()->start([self, probeId, startTemp, gpuFreq, gpuTemp, gpuName] {
+        ProbeResult r;
+        if (probeId == "cpu")
+            r = ProbeRunner::runCpuProbe(2000, self ? &self->m_cancelProbe : nullptr);
+        else if (probeId == "memory")
+            r = ProbeRunner::runMemoryProbe(1800, self ? &self->m_cancelProbe : nullptr);
+        else if (probeId == "disk")
+            r = ProbeRunner::runDiskProbe({}, self ? &self->m_cancelProbe : nullptr);
+        else
+            r = ProbeRunner::runGpuProbe(gpuFreq, gpuTemp, gpuName);
+
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self, [self, r, startTemp]() mutable {
+            if (!self)
+                return;
+            const TelemetrySample after = self->activeSample();
+            if (r.startTempC < 0.0)
+                r.startTempC = startTemp;
+            const double endTemp = after.cpuTempC.state == SensorState::Measured ? after.cpuTempC.value : startTemp;
+            r.peakTempC = qMax(r.peakTempC, qMax(startTemp, endTemp));
+            self->m_probeResults.prepend(r);
+            if (self->m_probeResults.size() > 16)
+                self->m_probeResults.resize(16);
+            self->m_probeRunning = false;
+            self->m_activeProbeId.clear();
+            emit self->probeChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Backend::cancelProbe() {
+    m_cancelProbe.store(true);
 }
 
 void Backend::refreshLocalization() {

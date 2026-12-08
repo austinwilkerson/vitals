@@ -1,12 +1,14 @@
 #include "cli.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <csignal>
 #include <cstdio>
 #include <thread>
@@ -53,6 +55,7 @@ void printHelp() {
                  "  vitals snapshot [--json]             Print current telemetry snapshot & verdict\n"
                  "  vitals spikes [--since <dur>] [--json]  Query recorded spikes from vitalsd\n"
                  "  vitals export <file> [--json]        Export .vitals.json trace\n"
+                 "  vitals skill install [--dir <path>]  Install agent SKILL.md for Vitals CLI\n"
                  "  vitals --help | --version            Show help or version\n\n"
                  "Durations: 30s, 10m, 1h (default 10m)\n");
 }
@@ -79,7 +82,7 @@ bool Cli::isHeadlessCommand(const QStringList &args) {
         const QString &a = args.at(i);
         if (a == "--help" || a == "-h" || a == "--version" || a == "-v"
             || a == "--daemon" || a == "daemon" || a == "snapshot"
-            || a == "spikes" || a == "export") {
+            || a == "spikes" || a == "export" || a == "skill") {
             return true;
         }
     }
@@ -89,10 +92,11 @@ bool Cli::isHeadlessCommand(const QStringList &args) {
 int Cli::runHeadless(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     app.setApplicationName("vitals");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.2.0");
 
     const QStringList args = app.arguments();
     QString socketPath = VitalsDaemonServer::defaultSocketPath();
+    QString skillDir;
     bool asJson = false;
     QString sinceSpec = "10m";
     QString cmd;
@@ -114,7 +118,10 @@ int Cli::runHeadless(int argc, char *argv[]) {
             socketPath = args.at(++i);
         } else if (a == "--since" && i + 1 < args.size()) {
             sinceSpec = args.at(++i);
-        } else if ((a == "--daemon" || a == "daemon" || a == "snapshot" || a == "spikes" || a == "export")
+        } else if (a == "--dir" && i + 1 < args.size()) {
+            skillDir = args.at(++i);
+        } else if ((a == "--daemon" || a == "daemon" || a == "snapshot" || a == "spikes"
+                    || a == "export" || a == "skill")
                    && cmd.isEmpty()) {
             cmd = (a == "--daemon") ? "daemon" : a;
         } else if (!a.startsWith('-')) {
@@ -243,6 +250,42 @@ int Cli::runHeadless(int argc, char *argv[]) {
         } else {
             std::fprintf(stdout, "Exported %lld sample(s) to %s\n", static_cast<long long>(samples.size()),
                          qPrintable(outPath));
+        }
+        return 0;
+    }
+
+    if (cmd == "skill") {
+        if (positional.isEmpty() || positional.first() != "install") {
+            std::fprintf(stderr, "Usage: vitals skill install [--dir <path>]\n");
+            return 1;
+        }
+        const QString base = skillDir.isEmpty() ? (QDir::homePath() + "/.config/agents/skills/vitals") : skillDir;
+        if (!QDir().mkpath(base)) {
+            std::fprintf(stderr, "Cannot create skill directory: %s\n", qPrintable(base));
+            return 1;
+        }
+        const QString skillFile = base + "/SKILL.md";
+        const QByteArray content =
+            "---\n"
+            "name: vitals\n"
+            "description: Query live Linux telemetry, bottleneck verdicts, recent spikes, and .vitals.json traces via the vitals CLI.\n"
+            "---\n\n"
+            "# Vitals CLI for Agents\n\n"
+            "Use `vitals` headlessly (no display needed) to diagnose performance issues:\n\n"
+            "- `vitals snapshot --json` — live telemetry, honest `Measured`/`Unavailable`/`Restricted` states, and plain-English bottleneck verdict.\n"
+            "- `vitals spikes --since 10m --json` — recent CPU/GPU/Memory/I/O/Thermal spikes and recording gaps from `vitalsd`.\n"
+            "- `vitals export <file.vitals.json> --json` — export rolling Black Box history atomically for sharing or diffing.\n";
+        QSaveFile f(skillFile);
+        f.setDirectWriteFallback(false);
+        if (!f.open(QIODevice::WriteOnly) || f.write(content) != content.size() || !f.commit()) {
+            std::fprintf(stderr, "Failed to write %s: %s\n", qPrintable(skillFile), qPrintable(f.errorString()));
+            return 1;
+        }
+        if (asJson) {
+            QJsonObject out{{"ok", true}, {"path", skillFile}};
+            std::fprintf(stdout, "%s\n", QJsonDocument(out).toJson(QJsonDocument::Indented).constData());
+        } else {
+            std::fprintf(stdout, "Installed Vitals agent skill at %s\n", qPrintable(skillFile));
         }
         return 0;
     }

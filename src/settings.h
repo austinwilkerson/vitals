@@ -26,6 +26,7 @@ class Settings : public QObject {
     Q_PROPERTY(QString themeId READ themeId WRITE setThemeId NOTIFY preferencesChanged)
     Q_PROPERTY(QString meterStyle READ meterStyle WRITE setMeterStyle NOTIFY preferencesChanged)
     Q_PROPERTY(bool selfMonitorEnabled READ selfMonitorEnabled WRITE setSelfMonitorEnabled NOTIFY preferencesChanged)
+    Q_PROPERTY(int retentionMinutes READ retentionMinutes WRITE setRetentionMinutes NOTIFY preferencesChanged)
 
     Q_PROPERTY(bool daemonServiceEnabled READ daemonServiceEnabled NOTIFY daemonChanged)
     Q_PROPERTY(bool daemonBusy READ daemonBusy NOTIFY daemonChanged)
@@ -52,6 +53,9 @@ public:
 
     bool selfMonitorEnabled() const { return m_selfMonitorEnabled; }
     void setSelfMonitorEnabled(bool enabled);
+
+    int retentionMinutes() const { return m_retentionMinutes; }
+    void setRetentionMinutes(int minutes);
 
     bool daemonServiceEnabled() const { return m_daemonServiceEnabled; }
     bool daemonBusy() const { return m_daemonBusy; }
@@ -88,6 +92,7 @@ private:
     QString m_themeId = "omarchy-live";
     QString m_meterStyle = "smooth";
     bool m_selfMonitorEnabled = true;
+    int m_retentionMinutes = 30;
 
     bool m_daemonServiceEnabled = false;
     bool m_daemonBusy = false;

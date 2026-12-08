@@ -23,7 +23,7 @@ ApplicationWindow {
     readonly property string monoFamily: "monospace"
     property string pendingKillSignal: ""
 
-    readonly property bool typing: searchField.activeFocus || helpPopup.opened || settingsPopup.opened
+    readonly property bool typing: searchField.activeFocus || footprintView.searchFocused || helpPopup.opened || settingsPopup.opened
 
     function fmt(val, dec) {
         void(translator.language)
@@ -135,6 +135,7 @@ ApplicationWindow {
     component TelemetryCard: Rectangle {
         id: card
         property string cardTitle: ""
+        property string cardId: ""
         property string badgeText: ""
         property color badgeColor: theme.colors.muted
         property bool badgeActionable: false
@@ -144,9 +145,18 @@ ApplicationWindow {
         Layout.fillWidth: true
         Layout.fillHeight: true
         color: theme.cardBackground
-        border.color: theme.bezelBorder
-        border.width: theme.isRetroPreset ? 2 : 1
+        border.color: (card.cardId !== "" && cardHover.hovered) ? theme.accent : theme.bezelBorder
+        border.width: (theme.isRetroPreset || (card.cardId !== "" && cardHover.hovered)) ? 2 : 1
         radius: theme.radius
+
+        HoverHandler { id: cardHover }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: card.cardId !== ""
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: backend.setFocusedCard(card.cardId)
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -213,6 +223,8 @@ ApplicationWindow {
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: backend.setWorkspace(0) }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: backend.setWorkspace(1) }
     Shortcut { sequence: "3"; enabled: !win.typing; onActivated: backend.setWorkspace(2) }
+    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: backend.setWorkspace(3) }
+    Shortcut { sequence: "5"; enabled: !win.typing; onActivated: backend.setWorkspace(4) }
     Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: backend.togglePaused() }
     Shortcut { sequence: "Left"; enabled: !win.typing; onActivated: backend.scrubStep(-5) }
     Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: backend.scrubStep(5) }
@@ -243,6 +255,8 @@ ApplicationWindow {
                 searchField.focus = false
             else if (backend.drawerOpen)
                 backend.closeDrawer()
+            else if (backend.focusedCard !== "")
+                backend.exitFocus()
         }
     }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
@@ -279,6 +293,18 @@ ApplicationWindow {
                     text: qsTr("3 Workloads")
                     active: backend.workspace === 2
                     onClicked: backend.setWorkspace(2)
+                }
+                NavPill {
+                    objectName: "tabFootprint"
+                    text: qsTr("4 Footprint")
+                    active: backend.workspace === 3
+                    onClicked: backend.setWorkspace(3)
+                }
+                NavPill {
+                    objectName: "tabProbe"
+                    text: qsTr("5 Probe")
+                    active: backend.workspace === 4
+                    onClicked: backend.setWorkspace(4)
                 }
 
                 Item { Layout.fillWidth: true }
@@ -372,9 +398,9 @@ ApplicationWindow {
                 }
             }
 
-            // Shared Bottleneck Verdict + Interactive Time-Scrub Strip (Workspaces 1 & 2)
+            // Shared Bottleneck Verdict + Interactive Time-Scrub Strip (Workspaces 1, 2 & 5)
             Rectangle {
-                visible: backend.workspace !== 2
+                visible: backend.workspace === 0 || backend.workspace === 1 || backend.workspace === 4
                 Layout.fillWidth: true
                 Layout.preferredHeight: 84
                 color: theme.cardBackground
@@ -468,9 +494,10 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 currentIndex: backend.workspace
 
-                // Workspace 1: Live 6-Card Telemetry Grid
+                // Workspace 1: Live 6-Card Telemetry Grid or Zoomed Focus View
                 Item {
                     GridLayout {
+                        visible: backend.focusedCard === ""
                         anchors.fill: parent
                         columns: win.width >= 880 ? 3 : 2
                         rowSpacing: 10
@@ -479,6 +506,7 @@ ApplicationWindow {
                         // Card 1: CPU
                         TelemetryCard {
                             objectName: "cardCpu"
+                            cardId: "cpu"
                             cardTitle: qsTr("CPU")
                             badgeText: backend.currentSample.cpuTotal ? win.stateLabel(backend.currentSample.cpuTotal.state) : ""
                             badgeColor: win.sensorMeasured(backend.currentSample.cpuTotal) ? theme.colors.green : theme.colors.muted
@@ -537,6 +565,7 @@ ApplicationWindow {
                         // Card 2: GPU & VRAM
                         TelemetryCard {
                             objectName: "cardGpu"
+                            cardId: "gpu"
                             cardTitle: qsTr("GPU & VRAM")
                             badgeText: backend.currentSample.gpuUtil && !win.sensorMeasured(backend.currentSample.gpuUtil)
                                        ? win.stateLabel(backend.currentSample.gpuUtil.state) : ""
@@ -599,6 +628,7 @@ ApplicationWindow {
                         // Card 3: Memory & zRAM
                         TelemetryCard {
                             objectName: "cardMemory"
+                            cardId: "memory"
                             cardTitle: qsTr("Memory & zRAM")
                             badgeText: backend.currentSample.ramSpec && backend.currentSample.ramSpec.state === "Restricted"
                                        ? qsTr("Unlock RAM Spec") : ""
@@ -671,6 +701,7 @@ ApplicationWindow {
                         // Card 4: Disk I/O
                         TelemetryCard {
                             objectName: "cardDisk"
+                            cardId: "disk"
                             cardTitle: qsTr("Disk I/O")
                             badgeText: backend.currentSample.primaryDisk || ""
                             badgeColor: theme.colors.orange
@@ -738,6 +769,7 @@ ApplicationWindow {
                         // Card 5: Network
                         TelemetryCard {
                             objectName: "cardNetwork"
+                            cardId: "network"
                             cardTitle: qsTr("Network")
                             badgeText: backend.currentSample.primaryNic || ""
                             badgeColor: theme.colors.blue
@@ -802,6 +834,7 @@ ApplicationWindow {
                         // Card 6: Power & Thermals
                         TelemetryCard {
                             objectName: "cardPower"
+                            cardId: "power"
                             cardTitle: qsTr("Power & Thermals")
                             badgeText: backend.currentSample.cpuPowerW && backend.currentSample.cpuPowerW.state === "Restricted"
                                        ? qsTr("Enable CPU Watts") : ""
@@ -876,6 +909,18 @@ ApplicationWindow {
                             }
                         }
                     }
+
+                    FocusView {
+                        objectName: "focusView"
+                        visible: backend.focusedCard !== ""
+                        anchors.fill: parent
+                        baseFontSize: win.baseFontSize
+                        monoFamily: win.monoFamily
+                        fmtFn: win.fmt
+                        fmtGiBFn: win.fmtGiB
+                        sensorMeasuredFn: win.sensorMeasured
+                        sensorTextFn: win.sensorText
+                    }
                 }
 
                 // Workspace 2: Black Box (Scrub/Replay, Spikes & Trace Export/Import)
@@ -902,6 +947,14 @@ ApplicationWindow {
                                 Item { Layout.fillWidth: true }
 
                                 NavPill {
+                                    text: qsTr("Diff Windows")
+                                    onClicked: backend.compareTraceWindows()
+                                }
+                                NavPill {
+                                    text: qsTr("Diff File")
+                                    onClicked: backend.compareWithTraceFile(win)
+                                }
+                                NavPill {
                                     objectName: "exportButton"
                                     text: qsTr("Export .vitals.json")
                                     onClicked: backend.exportTrace(win)
@@ -910,6 +963,44 @@ ApplicationWindow {
                                     objectName: "importButton"
                                     text: qsTr("Import Trace")
                                     onClicked: backend.importTrace(win)
+                                }
+                            }
+
+                            Rectangle {
+                                visible: backend.traceDiff && backend.traceDiff.valid === true
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                radius: Math.min(4, theme.radius)
+                                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
+                                border.color: theme.accent
+                                border.width: 1
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 10
+                                    Label {
+                                        text: backend.traceDiffLabel
+                                        font.bold: true
+                                        font.pixelSize: Math.max(10, win.baseFontSize - 2)
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        font.family: win.monoFamily
+                                        font.pixelSize: Math.max(10, win.baseFontSize - 2)
+                                        elide: Text.ElideRight
+                                        text: qsTr("ΔCPU %1% · ΔGPU %2% · ΔRAM %3% · ΔTemp %4°C · ΔSpikes %5")
+                                            .arg(win.fmt(backend.traceDiff.deltaCpuAvg || 0, 1))
+                                            .arg(win.fmt(backend.traceDiff.deltaGpuAvg || 0, 1))
+                                            .arg(win.fmt(backend.traceDiff.deltaRamAvg || 0, 1))
+                                            .arg(win.fmt(backend.traceDiff.deltaTempAvg || 0, 1))
+                                            .arg(backend.traceDiff.deltaSpikes || 0)
+                                    }
+                                    NavPill {
+                                        text: qsTr("Close")
+                                        implicitHeight: 22
+                                        onClicked: backend.clearTraceDiff()
+                                    }
                                 }
                             }
 
@@ -1434,6 +1525,24 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                // Workspace 4: Hardware & Footprint
+                FootprintView {
+                    id: footprintView
+                    objectName: "footprintView"
+                    baseFontSize: win.baseFontSize
+                    monoFamily: win.monoFamily
+                    fmtFn: win.fmt
+                }
+
+                // Workspace 5: Probe
+                ProbeView {
+                    id: probeView
+                    objectName: "probeView"
+                    baseFontSize: win.baseFontSize
+                    monoFamily: win.monoFamily
+                    fmtFn: win.fmt
+                }
             }
         }
     }
@@ -1515,6 +1624,30 @@ ApplicationWindow {
                     text: qsTr("Segmented LED")
                     active: theme.segmentedMeters
                     onClicked: theme.meterStyle = "segmented"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Black Box Retention Window")
+                }
+                NavPill {
+                    text: "30m"
+                    active: settings.retentionMinutes === 30
+                    onClicked: settings.retentionMinutes = 30
+                }
+                NavPill {
+                    text: "1h"
+                    active: settings.retentionMinutes === 60
+                    onClicked: settings.retentionMinutes = 60
+                }
+                NavPill {
+                    text: "2h"
+                    active: settings.retentionMinutes === 120
+                    onClicked: settings.retentionMinutes = 120
                 }
             }
 
@@ -1625,7 +1758,7 @@ ApplicationWindow {
 
             Repeater {
                 model: [
-                    { keys: "1 / 2 / 3", action: qsTr("Switch workspaces (Vitals / Black Box / Workloads)") },
+                    { keys: "1 – 5", action: qsTr("Switch workspaces (Vitals / Black Box / Workloads / Footprint / Probe)") },
                     { keys: "Space", action: qsTr("Pause or resume live sampling") },
                     { keys: "Left / Right", action: qsTr("Scrub Black Box timeline") },
                     { keys: "L", action: qsTr("Jump back to live tail") },

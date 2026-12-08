@@ -52,6 +52,61 @@ struct ProcessBrief {
     static ProcessBrief fromMap(const QVariantMap &map);
 };
 
+struct GpuClientBrief {
+    qint64 pid = 0;
+    QString name;
+    QString driver;
+    double vramMb = 0.0;
+    double gttMb = 0.0;
+    double enginePct = 0.0;
+
+    QVariantMap toMap() const;
+    static GpuClientBrief fromMap(const QVariantMap &map);
+};
+
+struct DiskDeviceTelemetry {
+    QString name;
+    double readMbps = 0.0;
+    double writeMbps = 0.0;
+    double iops = 0.0;
+    double busyPct = 0.0;
+    QString scheduler;
+
+    QVariantMap toMap() const;
+    static DiskDeviceTelemetry fromMap(const QVariantMap &map);
+};
+
+struct NetInterfaceTelemetry {
+    QString name;
+    double rxMbps = 0.0;
+    double txMbps = 0.0;
+    qint64 drops = 0;
+    qint64 errors = 0;
+    int linkSpeedMbps = -1;
+    QString operstate;
+
+    QVariantMap toMap() const;
+    static NetInterfaceTelemetry fromMap(const QVariantMap &map);
+};
+
+struct ThermalSensorTelemetry {
+    QString source;
+    QString label;
+    double tempC = 0.0;
+
+    QVariantMap toMap() const;
+    static ThermalSensorTelemetry fromMap(const QVariantMap &map);
+};
+
+struct FanSensorTelemetry {
+    QString source;
+    QString label;
+    double rpm = 0.0;
+
+    QVariantMap toMap() const;
+    static FanSensorTelemetry fromMap(const QVariantMap &map);
+};
+
 struct TelemetrySample {
     qint64 timestampMs = 0;
     qint64 monotonicMs = 0;
@@ -71,11 +126,18 @@ struct TelemetrySample {
     int physicalCoreCount = 0;
     int numaNodeCount = 1;
     QString cpuModel;
+    QString cpuGovernor;
+    double load1 = 0.0;
+    double load5 = 0.0;
+    double load15 = 0.0;
+    double ctxSwitchesPerSec = 0.0;
+    double interruptsPerSec = 0.0;
     QList<CpuCoreTelemetry> cores;
 
     // GPU & VRAM
     QString gpuName;
     QString gpuDriver;
+    QString gpuPcieLink;
     SensorReading gpuUtil;
     SensorReading gpuVramUsedMb;
     SensorReading gpuVramTotalMb;
@@ -84,16 +146,24 @@ struct TelemetrySample {
     SensorReading gpuTempC;
     SensorReading gpuFreqMhz;
     SensorReading gpuPowerW;
+    SensorReading gpuPowerCapW;
+    QList<GpuClientBrief> gpuClients;
 
     // Memory, zRAM & Swap
     SensorReading ramUsedMb;
     SensorReading ramTotalMb;
     SensorReading ramAvailableMb;
+    double memActiveAnonMb = 0.0;
+    double memFileCacheMb = 0.0;
+    double memSlabMb = 0.0;
+    double memBuffersMb = 0.0;
+    double memDirtyMb = 0.0;
+    double memWritebackMb = 0.0;
     SensorReading zramUsedMb;
     SensorReading zramOrigMb;
     SensorReading swapUsedMb;
     SensorReading swapTotalMb;
-    SensorReading ramSpec; // Value = configured MT/s if measured; detail = SMBIOS summary
+    SensorReading ramSpec;
     QString ramSpecText;
 
     // Pressure Stall Information (PSI)
@@ -109,6 +179,7 @@ struct TelemetrySample {
     SensorReading diskWriteMbps;
     SensorReading diskIops;
     SensorReading diskBusyPct;
+    QList<DiskDeviceTelemetry> disks;
 
     // Network
     QString primaryNic;
@@ -116,14 +187,19 @@ struct TelemetrySample {
     SensorReading netTxMbps;
     qint64 netDrops = 0;
     qint64 netErrors = 0;
+    QList<NetInterfaceTelemetry> netInterfaces;
 
     // Power & Thermals
     SensorReading cpuPowerW;
     SensorReading batteryPowerW;
     SensorReading batteryPct;
+    SensorReading batteryHealthPct;
+    int batteryCycles = -1;
     QString batteryStatus;
     SensorReading cpuTempC;
     SensorReading fanRpm;
+    QList<ThermalSensorTelemetry> thermals;
+    QList<FanSensorTelemetry> fans;
 
     // Self-monitoring overhead
     bool selfMonitorEnabled = true;
@@ -157,10 +233,10 @@ public:
 
     TelemetrySample sample();
 
-    // Parses SMBIOS Type 17 records from raw /sys/firmware/dmi/tables/DMI bytes.
     static QString parseSmbiosMemorySpec(const QByteArray &dmiBytes, double *configuredMtPerSec = nullptr);
-    // Parses a Linux CPU range list such as "0-7,16-19".
     static QList<int> parseCpuList(const QString &listText);
+    static bool parseDrmFdInfo(const QString &text, QString *driverOut, QString *clientIdOut,
+                               double *vramMbOut, double *gttMbOut, quint64 *engineNsOut);
 
 private:
     struct CpuJiffies {
@@ -198,7 +274,8 @@ private:
     void collectPsi(TelemetrySample &out);
     void collectDisk(TelemetrySample &out, double dtSec);
     void collectNetwork(TelemetrySample &out, double dtSec);
-    void collectGpu(TelemetrySample &out);
+    void collectGpu(TelemetrySample &out, double dtSec);
+    void collectGpuClients(TelemetrySample &out, double dtSec);
     void collectPowerAndThermals(TelemetrySample &out, double dtSec);
     void collectSelfOverhead(TelemetrySample &out, double dtSec);
     void collectTopProcesses(TelemetrySample &out, quint64 totalCpuDelta);
@@ -221,9 +298,12 @@ private:
     CpuJiffies m_prevTotalCpu;
     QHash<int, CpuJiffies> m_prevPerCoreCpu;
     quint64 m_lastTotalCpuDelta = 0;
+    quint64 m_prevCtxt = 0;
+    quint64 m_prevIntr = 0;
 
     QHash<QString, DiskSnapshot> m_prevDisks;
     QHash<QString, NetSnapshot> m_prevNets;
+    QHash<QString, quint64> m_prevGpuEngineNs;
 
     bool m_hasPrevRapl = false;
     quint64 m_prevRaplUj = 0;
@@ -231,5 +311,5 @@ private:
 
     bool m_hasPrevSelf = false;
     quint64 m_prevSelfTicks = 0;
-    QHash<qint64, QPair<quint64, quint64>> m_prevProcTicks; // pid -> (starttime, ticks)
+    QHash<qint64, QPair<quint64, quint64>> m_prevProcTicks;
 };

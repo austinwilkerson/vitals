@@ -64,8 +64,23 @@ QVariantMap SpikeEvent::toMap() const {
     };
 }
 
+QVariantMap CrashMarker::toMap() const {
+    return {
+        {"timestampMs", timestampMs},
+        {"pid", pid},
+        {"comm", comm},
+        {"fileName", fileName},
+    };
+}
+
 BlackBoxBuffer::BlackBoxBuffer(int capacity)
     : m_capacity(qMax(10, capacity)) {}
+
+void BlackBoxBuffer::setCapacity(int capacity) {
+    m_capacity = qMax(10, capacity);
+    while (m_samples.size() > m_capacity)
+        m_samples.removeFirst();
+}
 
 void BlackBoxBuffer::append(TelemetrySample sample, qint64 expectedIntervalMs) {
     if (!m_samples.isEmpty()) {
@@ -370,6 +385,119 @@ QList<SpikeEvent> BlackBoxBuffer::spikesSince(qint64 windowSec, qint64 reference
 
     std::reverse(events.begin(), events.end());
     return events;
+}
+
+QList<CrashMarker> BlackBoxBuffer::scanRecentCoredumps(const QString &coredumpDir, qint64 sinceMs) {
+    QList<CrashMarker> out;
+    const QDir dir(coredumpDir);
+    if (!dir.exists())
+        return out;
+
+    // systemd-coredump filename format: core.<comm>.<uid>.<bootid>.<pid>.<timestamp_usec>[.zst|.lz4|.xz]
+    for (const QFileInfo &fi : dir.entryInfoList({"core.*"}, QDir::Files, QDir::Time)) {
+        const QString name = fi.fileName();
+        const QStringList parts = name.split('.');
+        if (parts.size() < 6 || parts[0] != "core")
+            continue;
+        // Walk from the back because <comm> itself may contain dots.
+        int endIdx = parts.size() - 1;
+        if (parts[endIdx] == "zst" || parts[endIdx] == "lz4" || parts[endIdx] == "xz" || parts[endIdx] == "gz")
+            --endIdx;
+        if (endIdx < 5)
+            continue;
+        bool okTs = false, okPid = false;
+        const qint64 usec = parts[endIdx].toLongLong(&okTs);
+        const qint64 pid = parts[endIdx - 1].toLongLong(&okPid);
+        if (!okTs || !okPid)
+            continue;
+        const qint64 tsMs = usec / 1000;
+        if (sinceMs > 0 && tsMs < sinceMs)
+            continue;
+        const QString comm = parts.mid(1, endIdx - 4).join('.');
+        out.append({tsMs, pid, comm, name});
+        if (out.size() >= 32)
+            break;
+    }
+    return out;
+}
+
+QVariantMap BlackBoxBuffer::diffTraces(const QList<TelemetrySample> &baseline,
+                                       const QList<TelemetrySample> &comparison) {
+    struct Stats {
+        double avgCpu = 0, peakCpu = 0;
+        double avgGpu = 0, avgRamPct = 0;
+        double avgTemp = 0, peakTemp = 0;
+        double avgPower = 0;
+        int spikes = 0;
+    };
+    auto summarize = [](const QList<TelemetrySample> &list) {
+        Stats st;
+        if (list.isEmpty())
+            return st;
+        int nCpu = 0, nGpu = 0, nRam = 0, nTemp = 0, nPow = 0;
+        for (const auto &s : list) {
+            if (s.cpuTotal.state == SensorState::Measured) {
+                st.avgCpu += s.cpuTotal.value;
+                st.peakCpu = qMax(st.peakCpu, s.cpuTotal.value);
+                ++nCpu;
+            }
+            if (s.gpuUtil.state == SensorState::Measured) {
+                st.avgGpu += s.gpuUtil.value;
+                ++nGpu;
+            }
+            if (s.ramTotalMb.state == SensorState::Measured && s.ramTotalMb.value > 0.0) {
+                st.avgRamPct += safePercent(s.ramUsedMb.value, s.ramTotalMb.value);
+                ++nRam;
+            }
+            if (s.cpuTempC.state == SensorState::Measured) {
+                st.avgTemp += s.cpuTempC.value;
+                st.peakTemp = qMax(st.peakTemp, s.cpuTempC.value);
+                ++nTemp;
+            }
+            const double pw = s.cpuPowerW.state == SensorState::Measured
+                                  ? s.cpuPowerW.value
+                                  : (s.batteryPowerW.state == SensorState::Measured ? s.batteryPowerW.value : -1.0);
+            if (pw >= 0.0) {
+                st.avgPower += pw;
+                ++nPow;
+            }
+            const auto v = analyzeVerdict(s);
+            if (v.severity == "warn" || v.severity == "critical")
+                ++st.spikes;
+        }
+        if (nCpu > 0) st.avgCpu /= nCpu;
+        if (nGpu > 0) st.avgGpu /= nGpu;
+        if (nRam > 0) st.avgRamPct /= nRam;
+        if (nTemp > 0) st.avgTemp /= nTemp;
+        if (nPow > 0) st.avgPower /= nPow;
+        return st;
+    };
+
+    const Stats a = summarize(baseline);
+    const Stats b = summarize(comparison);
+    return {
+        {"valid", !baseline.isEmpty() && !comparison.isEmpty()},
+        {"baselineCount", baseline.size()},
+        {"comparisonCount", comparison.size()},
+        {"baselineCpuAvg", a.avgCpu},
+        {"comparisonCpuAvg", b.avgCpu},
+        {"deltaCpuAvg", b.avgCpu - a.avgCpu},
+        {"baselineGpuAvg", a.avgGpu},
+        {"comparisonGpuAvg", b.avgGpu},
+        {"deltaGpuAvg", b.avgGpu - a.avgGpu},
+        {"baselineRamAvg", a.avgRamPct},
+        {"comparisonRamAvg", b.avgRamPct},
+        {"deltaRamAvg", b.avgRamPct - a.avgRamPct},
+        {"baselineTempAvg", a.avgTemp},
+        {"comparisonTempAvg", b.avgTemp},
+        {"deltaTempAvg", b.avgTemp - a.avgTemp},
+        {"baselinePowerAvg", a.avgPower},
+        {"comparisonPowerAvg", b.avgPower},
+        {"deltaPowerAvg", b.avgPower - a.avgPower},
+        {"baselineSpikes", a.spikes},
+        {"comparisonSpikes", b.spikes},
+        {"deltaSpikes", b.spikes - a.spikes},
+    };
 }
 
 QVariantMap BlackBoxBuffer::hostMetadata(const TelemetrySample *sample) {

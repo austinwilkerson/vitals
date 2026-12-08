@@ -11,6 +11,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   property bool popupOpen: false
+  readonly property string displayMode: String(setting("mode", "temp-watts") || "temp-watts")
   property bool hasReading: false
   property string verdictSeverity: "healthy"
   property string verdictSummary: ""
@@ -44,6 +45,16 @@ BarWidget {
     var parts = []
     if (root.verdictSeverity === "critical" || root.verdictSeverity === "warn") {
       parts.push(strings.t("bar.spike"))
+    }
+    if (root.displayMode === "compact") {
+      if (parts.length > 0) return parts[0]
+      if (root.tempStatus === "Measured") return Commons.I18n.formatNumber(root.peakTempC, 0) + "°C"
+      return "Vitals"
+    }
+    if (root.displayMode === "cpu-ram") {
+      if (root.cpuStatus === "Measured") parts.push("CPU " + Commons.I18n.formatNumber(root.cpuPct, 0) + "%")
+      if (root.ramStatus === "Measured") parts.push("RAM " + Commons.I18n.formatNumber(root.ramPct, 0) + "%")
+      return parts.length > 0 ? parts.join(" · ") : "Vitals"
     }
     if (root.tempStatus === "Measured") {
       parts.push(Commons.I18n.formatNumber(root.peakTempC, 0) + "°C")
