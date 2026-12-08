@@ -120,7 +120,6 @@ TreemapResult FootprintCollector::scanDirectory(const QString &rootPath, const s
     if (!dir.exists())
         return res;
 
-    int visited = 0;
     const QFileInfoList entries = dir.entryInfoList(
         QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
 
@@ -136,10 +135,8 @@ TreemapResult FootprintCollector::scanDirectory(const QString &rootPath, const s
         if (fi.isDir()) {
             int childVisited = 0;
             bytes = accumulateDirBytes(full, cancel, childVisited, perChildBudget, res.truncated);
-            visited += childVisited;
         } else if (fi.isFile()) {
             bytes = fi.size();
-            ++visited;
         }
         if (bytes > 0 || fi.isDir()) {
             res.children.append({fi.fileName(), full, fi.isDir(), bytes, 0.0});

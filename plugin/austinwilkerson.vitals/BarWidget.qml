@@ -36,7 +36,7 @@ BarWidget {
   function launchVitals() {
     root.close()
     if (root.bar) {
-      root.bar.run("omarchy-launch-or-focus vitals 'uwsm-app -- vitals'")
+      root.bar.run("omarchy-launch-or-focus '^vitals$' 'uwsm-app -- vitals'")
     }
   }
 

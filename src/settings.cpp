@@ -427,7 +427,7 @@ void Settings::setSuperShiftTBound(bool enabled) {
     if (enabled) {
         const QString block = QString(
             "%1 Managed by Vitals Settings; toggling off removes this block cleanly.\n"
-            "o.rebind(\"SUPER + SHIFT + T\", \"System Vitals\", { launch = \"vitals\", focus = \"vitals\" })\n"
+            "o.rebind(\"SUPER + SHIFT + T\", \"System Vitals\", { launch = \"vitals\", focus = \"^vitals$\" })\n"
             "%2\n")
                                   .arg(kBindBegin, kBindEnd);
         if (!nextContent.isEmpty())
