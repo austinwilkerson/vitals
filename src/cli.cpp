@@ -92,7 +92,7 @@ bool Cli::isHeadlessCommand(const QStringList &args) {
 int Cli::runHeadless(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     app.setApplicationName("vitals");
-    app.setApplicationVersion("0.2.0");
+    app.setApplicationVersion("0.2.1");
 
     const QStringList args = app.arguments();
     QString socketPath = VitalsDaemonServer::defaultSocketPath();

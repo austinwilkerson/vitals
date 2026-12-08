@@ -732,7 +732,7 @@ private slots:
         proc.start(exe, {"--version"});
         QVERIFY(proc.waitForFinished(3000));
         QCOMPARE(proc.exitCode(), 0);
-        QVERIFY(proc.readAllStandardOutput().contains("vitals 0.2.0"));
+        QVERIFY(proc.readAllStandardOutput().contains("vitals 0.2.1"));
 
         proc.start(exe, {"snapshot", "--json", "--socket", dir.filePath("missing.sock")});
         QVERIFY(proc.waitForFinished(5000));
